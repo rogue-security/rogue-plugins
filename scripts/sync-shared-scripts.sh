@@ -43,6 +43,10 @@ ROWS=(
   "env-file.ps1|rogue codex cursor copilot antigravity kiro muse cortex grok-build pi opencode"
   "git-identity.sh|rogue codex cursor copilot antigravity kiro muse cortex grok-build"
   "git-identity.ps1|rogue codex cursor copilot antigravity kiro muse cortex grok-build"
+  "native-bridge.sh|rogue codex cursor copilot antigravity kiro muse"
+  "native-bridge.ps1|rogue codex cursor copilot antigravity kiro muse"
+  "native-bridge-install.sh|rogue codex cursor copilot antigravity kiro muse"
+  "native-bridge-install.ps1|rogue codex cursor copilot antigravity kiro muse"
   "actor.sh|codex cursor copilot antigravity kiro muse cortex grok-build"
   "actor.ps1|codex cursor copilot antigravity kiro muse cortex grok-build"
 )
