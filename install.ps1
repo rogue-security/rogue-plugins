@@ -435,13 +435,20 @@ function Read-ApiKey {
     if (-not $script:ApiKey) { Die 'API key cannot be empty.' }
 }
 
+# The endpoint agent runs this script with a cleared environment, so fall back to
+# the process token and the NetBIOS name, which equals the hooks' %COMPUTERNAME%.
+function Get-InstallLogin { if ($env:USERNAME) { $env:USERNAME } else { [Environment]::UserName } }
+function Get-InstallHost  { if ($env:COMPUTERNAME) { $env:COMPUTERNAME } else { [Environment]::MachineName } }
+
 # Actor identity: git config -> env fallbacks (mirrors actor.sh).
 function Resolve-Actor {
     if (-not $script:Email) { try { $script:Email = (& git config --global user.email 2>$null | Out-String).Trim() } catch {} }
     if (-not $script:Name)  { try { $script:Name  = (& git config --global user.name 2>$null | Out-String).Trim() } catch {} }
     if (-not $script:Email -and $env:CLAUDE_CODE_USER_EMAIL) { $script:Email = $env:CLAUDE_CODE_USER_EMAIL }
-    if (-not $script:Email) { $script:Email = "$env:USERNAME@$env:COMPUTERNAME" }
-    if (-not $script:Name)  { $script:Name  = $env:USERNAME }
+    $login = Get-InstallLogin
+    $machine = Get-InstallHost
+    if (-not $script:Email) { $script:Email = if ($login -and $machine) { "$login@$machine" } elseif ($login) { $login } else { $machine } }
+    if (-not $script:Name)  { $script:Name  = $login }
     Log "Actor: $script:Name <$script:Email>"
 }
 
@@ -451,7 +458,7 @@ function Register-ApiKey {
     param([string]$Key, [string]$Url, [string]$ActorEmail, [string]$MachineFile)
     Log 'Validating API key...'
     try {
-        $hostName = $env:COMPUTERNAME; if (-not $hostName) { $hostName = 'unknown' }
+        $hostName = Get-InstallHost; if (-not $hostName) { $hostName = 'unknown' }
         # /api/v1/hooks/status has side effects (it registers/updates the roster
         # row), so register under an agent actually being installed — a Copilot-
         # only or Codex-only install must NOT create a bogus Claude roster row.

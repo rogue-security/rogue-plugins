@@ -101,6 +101,8 @@ function Read-Host {
 function Invoke-WebRequest {
     $i = [array]::IndexOf($args, '-OutFile')
     if ($i -ge 0) { Copy-Item -LiteralPath $env:ROGUE_TEST_TARBALL -Destination $args[$i + 1]; return }
+    $b = [array]::IndexOf($args, '-Body')
+    if ($b -ge 0) { $script:lastBody = [System.Text.Encoding]::UTF8.GetString($args[$b + 1]) }
     if ($env:ROGUE_TEST_HTTP_CODE -ne '200') { throw [FakeHttpError]::new([int]$env:ROGUE_TEST_HTTP_CODE) }
     return [pscustomobject]@{ StatusCode = 200 }
 }
@@ -242,6 +244,25 @@ Assert-Eq (Get-WrittenKey) 'passed-key' 'keyless user file: the passed key wins'
 Assert-Eq $script:Email 'stored@example.com' 'keyless user file: stored actor email kept'
 Assert-Eq $script:Name 'Stored Name' 'keyless user file: stored actor name kept'
 Assert-Eq $script:BaseUrl 'https://api.example.invalid' 'keyless user file: stored base URL adopted'
+
+# -- 6. Cleared environment (the endpoint agent's Fleet install) --------------------
+# No USERNAME, COMPUTERNAME or git identity: register the real machine and login, never "unknown" and "@".
+Remove-Item -LiteralPath $MachineEnvFile -Force -ErrorAction SilentlyContinue
+$prevUser = $env:USERNAME; $prevComputer = $env:COMPUTERNAME
+$prevGit = $env:GIT_CONFIG_GLOBAL; $prevClaudeEmail = $env:CLAUDE_CODE_USER_EMAIL
+$env:USERNAME = $null; $env:COMPUTERNAME = $null; $env:CLAUDE_CODE_USER_EMAIL = $null
+$env:GIT_CONFIG_GLOBAL = Join-Path $work 'no-gitconfig'
+$Email = ''; $Name = ''
+$script:lastBody = $null
+$NonInteractive = $true
+$out = Run-Configure 'passed-key'
+$env:USERNAME = $prevUser; $env:COMPUTERNAME = $prevComputer
+$env:GIT_CONFIG_GLOBAL = $prevGit; $env:CLAUDE_CODE_USER_EMAIL = $prevClaudeEmail
+$sent = $script:lastBody | ConvertFrom-Json
+$machine = [Environment]::MachineName; $login = [Environment]::UserName
+Assert-Eq $sent.host $machine 'cleared environment: registers the machine name'
+Assert-Eq $sent.actor_email "$login@$machine" 'cleared environment: registers login@machine'
+Assert-Eq $script:Name $login 'cleared environment: actor name is the login'
 
 $env:ROGUE_API_KEY = $prevKey
 $env:USERPROFILE = $prevProfile
