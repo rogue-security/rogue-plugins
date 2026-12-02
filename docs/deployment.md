@@ -311,7 +311,14 @@ Linux, `%USERPROFILE%\.rogue\bin\rogue-hook.exe` on Windows.
 - **Turning it off.** `ROGUE_NATIVE_BRIDGE=0` in the env file in use keeps every
   hook on its scripts; `ROGUE_NATIVE_BRIDGE_<FAMILY>=0` (for example
   `ROGUE_NATIVE_BRIDGE_CURSOR=0`) does it for one agent.
-- **Managed hooks** (`--managed`) never hand events to the binary.
+- **Organizations without the binary.** The Rogue API serves the binary only to
+  organizations that have it turned on. For every other organization, the hooks
+  stay on their scripts, and the installers print no warning about it.
+- **Managed hooks.** Hooks installed with `--managed` never hand events to the
+  binary. On a Mac with the Rogue endpoint agent, the agent's managed Claude Code
+  hooks hand events to the user's binary when it is installed. The agent's
+  anti-tamper lets nothing but the signed `rogue-hook` run from `~/.rogue/bin`.
+  These hooks never install the binary themselves.
 
 ### User reassignment / device transfer
 
