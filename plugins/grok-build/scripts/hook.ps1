@@ -101,29 +101,9 @@ try {
         'x-rogue-host' = Clean $hostName; 'x-rogue-version' = $version
         'x-rogue-actor-email' = Clean $actor.Email; 'x-rogue-actor-name' = Clean $actor.Name
     }
-    $code = '000'; $resp = ''
-    # Windows PowerShell can take seconds to start, inside Grok's 15 s hook timeout.
-    try {
-        $r = Invoke-WebRequest -Uri "$baseUrl/api/v1/hooks/grok_build" -Method Post -Headers $headers -ContentType 'application/json' `
-            -Body $body -UseBasicParsing -TimeoutSec 10 -ErrorAction Stop
-        $code = [string]$r.StatusCode
-        $resp = [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
-    } catch {
-        if ($_.Exception.Response) { $code = [string][int]$_.Exception.Response.StatusCode }
-    }
-    if ($code -ne '200') { Log "outcome=fail-open http=$code"; Write-Out '{}'; exit 0 }
-
-    # The API already answers in Grok's native form ({} allows); anything but a JSON object fails open.
-    if (-not $resp.Trim()) { $resp = '{}' }
-    try { $json = ConvertFrom-Json -InputObject $resp -ErrorAction Stop } catch { Log 'outcome=fail-open nonjson=1'; Write-Out '{}'; exit 0 }
-    if ($json -isnot [System.Management.Automation.PSCustomObject]) { Log 'outcome=fail-open nonjson=1'; Write-Out '{}'; exit 0 }
-    $outcome = if ($resp.Trim() -eq '{}') { 'allow' } else { 'block' }
-    $raw = Clean $resp
-    Log "outcome=$outcome http=$code raw=$($raw.Substring(0, [Math]::Min(400, $raw.Length)))"
-    Write-Out $resp.Trim()
-
-    # Grok cuts SessionEnd short, so it is not registered; logs ship after session start and turn ends.
-    if ($EventName -in 'SessionStart', 'Stop') {
+    # Logs ship after session start and turn ends, whatever the reply; Grok cuts SessionEnd short, so it is not registered.
+    $shipLogs = {
+        if ($EventName -notin 'SessionStart', 'Stop') { return }
         $ship = Join-Path $PluginRoot 'scripts/ship-logs.ps1'
         # Its own try: a failure here must not print a second response.
         if (Test-Path -LiteralPath $ship) { try {
@@ -135,5 +115,27 @@ try {
                 ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($inner))) -WindowStyle Hidden | Out-Null
         } catch {} }
     }
+    $code = '000'; $resp = ''
+    # Windows PowerShell can take seconds to start, inside Grok's 15 s hook timeout.
+    try {
+        $r = Invoke-WebRequest -Uri "$baseUrl/api/v1/hooks/grok_build" -Method Post -Headers $headers -ContentType 'application/json' `
+            -Body $body -UseBasicParsing -TimeoutSec 10 -ErrorAction Stop
+        $code = [string]$r.StatusCode
+        $resp = [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
+    } catch {
+        if ($_.Exception.Response) { $code = [string][int]$_.Exception.Response.StatusCode }
+    }
+    if ($code -ne '200') { Log "outcome=fail-open http=$code"; Write-Out '{}'; & $shipLogs; exit 0 }
+
+    # The API already answers in Grok's native form ({} allows); anything but a JSON object fails open.
+    if (-not $resp.Trim()) { $resp = '{}' }
+    try { $json = ConvertFrom-Json -InputObject $resp -ErrorAction Stop } catch { Log 'outcome=fail-open nonjson=1'; Write-Out '{}'; & $shipLogs; exit 0 }
+    if ($json -isnot [System.Management.Automation.PSCustomObject]) { Log 'outcome=fail-open nonjson=1'; Write-Out '{}'; & $shipLogs; exit 0 }
+    $outcome = if ($resp.Trim() -eq '{}') { 'allow' } else { 'block' }
+    $raw = Clean $resp
+    Log "outcome=$outcome http=$code raw=$($raw.Substring(0, [Math]::Min(400, $raw.Length)))"
+    Write-Out $resp.Trim()
+
+    & $shipLogs
 } catch { Log 'outcome=fail-open reason=bridge-error'; Write-Out '{}' }
 exit 0

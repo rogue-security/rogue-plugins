@@ -76,6 +76,8 @@ fi
 
 [ "$MANAGED" = 0 ] || [ "$(id -u)" = 0 ] || die "--managed must run as root."
 PARENT="$(dirname "$ROOT")"
+# Every user's grok reads the managed hooks and runs the bridge, whatever root's umask.
+[ "$MANAGED" = 0 ] || umask 022
 mkdir -p "$PARENT" "$(dirname "$CONFIG")" || die "Cannot create $PARENT or $(dirname "$CONFIG")"
 # One installer at a time, so a concurrent run cannot lose the bridge's env file.
 LOCK="$PARENT/.rogue-security.lock"
