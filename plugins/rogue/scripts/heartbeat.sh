@@ -31,8 +31,8 @@ case "$(uname -s 2>/dev/null)" in
   MINGW*|MSYS*|CYGWIN*) exit 0 ;;
 esac
 # Grok runs Claude's hooks too; a Grok session is not a Claude one, and its own plugin reports it.
-# Only when Rogue's Grok hooks are installed to report it: the variable alone is inheritable.
-if [ -n "${GROK_HOOK_EVENT:-}" ] && { grep -qsE 'grok-bridge|rogue-hook grok_build' /etc/grok/managed_config.toml || { [ "${ROGUE_HOOK_SOURCE:-}" != managed ] && [ -f "${GROK_HOME:-$HOME/.grok}/hooks/rogue-security.json" ]; }; }; then exit 0; fi
+# Only when Rogue's Grok hooks are installed to report it, and never for managed hooks: any user can set the variable.
+if [ -n "${GROK_HOOK_EVENT:-}" ] && [ "${ROGUE_HOOK_SOURCE:-}" != managed ] && { [ -f "${GROK_HOME:-$HOME/.grok}/hooks/rogue-security.json" ] || grep -qsE 'grok-bridge|rogue-hook grok_build' /etc/grok/managed_config.toml; }; then exit 0; fi
 
 # The first trusted env file holding ROGUE_API_KEY is used alone: machine, bundled, user.
 # Managed hooks read only the root-owned files, as in hook.sh.

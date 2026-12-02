@@ -633,7 +633,8 @@ function Test-CortexCliInstalled {
 # Other tools ship a `grok`, so one on PATH counts only in a .grok folder or WinGet's xAI.GrokBuild package.
 function Test-GrokBuildInstalled {
     $grokDir = if ($env:GROK_HOME) { $env:GROK_HOME } else { Join-Path $env:USERPROFILE '.grok' }
-    if (Test-Path -LiteralPath $grokDir -PathType Container) { return $true }
+    # Grok Build desktop leaves a .grok folder without the CLI.
+    foreach ($f in @('bin\grok.exe', 'config.toml', 'auth.json')) { if (Test-Path -LiteralPath (Join-Path $grokDir $f) -PathType Leaf) { return $true } }
     $grok = (Get-Command grok -ErrorAction SilentlyContinue).Source
     return [bool]($grok -and $grok -match '[\\/]\.grok[\\/]|[\\/]WinGet[\\/](Links[\\/]grok\.exe$|Packages[\\/]xAI\.GrokBuild_)')
 }

@@ -46,8 +46,10 @@ try {
         $env:PATH = $savedPath
         Remove-Item -LiteralPath (Join-Path $links 'grok.exe')
     }
-    New-Item -ItemType Directory -Path $env:GROK_HOME | Out-Null
-    Check 'GROK_HOME marks a Grok install' { Test-GrokBuildInstalled }
+    New-Item -ItemType Directory -Path (Join-Path $env:GROK_HOME 'build-desktop') | Out-Null
+    Check 'a GROK_HOME Grok Build desktop left is not the Grok CLI' { -not (Test-GrokBuildInstalled) }
+    [IO.File]::WriteAllText((Join-Path $env:GROK_HOME 'config.toml'), '')
+    Check 'GROK_HOME with a config marks a Grok install' { Test-GrokBuildInstalled }
 
     $foreign = Join-Path (Split-Path $Hooks) 'mine.json'
     New-Item -ItemType Directory -Force -Path (Split-Path $Hooks) | Out-Null

@@ -131,6 +131,8 @@ ln -s ../downloads/agent-host-2.0.7-macos-arm64 "$P/u/.grok/bin/agent-host"; ln 
 check "another tool's grok is not the Grok CLI" '! lib "$P/other/bin:/usr/bin:/bin" "$P/home" grok_build_detected'
 check "a unified grok linked into .grok is detected" 'lib "$P/link:/usr/bin:/bin" "$P/home" grok_build_detected'
 check "~/.grok marks an install" 'lib "/usr/bin:/bin" "$P/u" grok_build_detected'
+mkdir -p "$P/d/.grok/build-desktop"
+check "a ~/.grok Grok Build desktop left is not the Grok CLI" '! lib "/usr/bin:/bin" "$P/d" grok_build_detected'
 stubs='install_grok_build() { echo "grok $*"; }; install_claude_managed() { echo claude; }'
 check "--managed --grok-build installs only the Grok managed hooks" '[ "$(lib /usr/bin:/bin "$P/home" "$stubs; main --managed --grok-build")" = "grok --managed" ]'
 check "--managed alone still installs only Claude managed hooks" '[ "$(lib /usr/bin:/bin "$P/home" "$stubs; main --managed")" = claude ]'

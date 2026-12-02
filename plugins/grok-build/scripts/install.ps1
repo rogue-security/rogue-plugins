@@ -6,6 +6,7 @@ param([switch]$Uninstall, [switch]$Status)
 $ErrorActionPreference = 'Stop'
 $UserHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
 $GrokDir = if ($env:GROK_HOME) { $env:GROK_HOME } else { Join-Path $UserHome '.grok' }
+if (-not [IO.Path]::IsPathRooted($GrokDir)) { throw "GROK_HOME must be an absolute path: $GrokDir" }
 $Dest = Join-Path $GrokDir 'rogue-security'
 $HooksFile = [IO.Path]::Combine($GrokDir, 'hooks', 'rogue-security.json')
 $Source = Split-Path -Parent $PSScriptRoot

@@ -1233,8 +1233,9 @@ cortex_cli_installed() {
 # Other tools ship a `grok` (and use ~/.grok), so a `grok` on PATH counts only when it
 # resolves into a .grok folder, where the Grok CLI installer puts it.
 grok_build_detected() {
-  local bin target
-  [ -d "${GROK_HOME:-$HOME/.grok}" ] && return 0
+  local bin target g="${GROK_HOME:-$HOME/.grok}"
+  # Grok Build desktop leaves a ~/.grok without the CLI.
+  { [ -e "$g/bin/grok" ] || [ -f "$g/config.toml" ] || [ -f "$g/auth.json" ]; } && return 0
   bin="$(command -v grok 2>/dev/null)" || return 1
   target="$(readlink "$bin" 2>/dev/null || echo "$bin")"
   case "$target" in /*) ;; *) target="$(dirname "$bin")/$target" ;; esac

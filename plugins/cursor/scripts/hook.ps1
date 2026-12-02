@@ -751,7 +751,7 @@ try {
 # so guard on the version to avoid a false stand-down there.
 if ($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows) { Write-Raw '{}'; exit 0 }
 # Grok can run Cursor's hooks too; its own plugin reports them.
-# Only when Rogue's Grok hooks are installed to report it: the variable alone is inheritable.
+# Only when Rogue's Grok hooks are installed to report it, and never for managed hooks: any user can set the variable.
 if ($env:GROK_HOOK_EVENT -and $env:ROGUE_HOOK_SOURCE -ne 'managed' -and (Test-Path -LiteralPath (Join-Path $(if ($env:GROK_HOME) { $env:GROK_HOME } else { Join-Path $HOME '.grok' }) 'hooks/rogue-security.json') -PathType Leaf)) { Write-Raw '{}'; exit 0 }
 
 if (-not $EventName) { Dbg "no event name -> {}"; Write-Raw '{}'; exit 0 }
