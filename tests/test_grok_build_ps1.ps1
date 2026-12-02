@@ -35,6 +35,17 @@ try {
     . (Join-Path $Repo 'install.ps1')
     Remove-Item Env:ROGUE_INSTALL_LIB_ONLY
     Check 'no Grok install detected in an empty profile' { -not (Test-GrokBuildInstalled) }
+    if ($env:OS -eq 'Windows_NT') {
+        # WinGet's xAI.GrokBuild links grok.exe before the CLI has ever made its home.
+        $links = [IO.Path]::Combine($H, 'AppData', 'Local', 'Microsoft', 'WinGet', 'Links')
+        New-Item -ItemType Directory -Force -Path $links | Out-Null
+        [IO.File]::WriteAllBytes((Join-Path $links 'grok.exe'), [byte[]]@())
+        $savedPath = $env:PATH
+        $env:PATH = $links + [IO.Path]::PathSeparator + $env:PATH
+        Check 'a WinGet grok marks a Grok install' { Test-GrokBuildInstalled }
+        $env:PATH = $savedPath
+        Remove-Item -LiteralPath (Join-Path $links 'grok.exe')
+    }
     New-Item -ItemType Directory -Path $env:GROK_HOME | Out-Null
     Check 'GROK_HOME marks a Grok install' { Test-GrokBuildInstalled }
 
