@@ -1036,7 +1036,9 @@ foreach ($nativePin in $nativePins) {
     & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $nativeInstaller $nativeRoot | Out-Null
     Remove-Item Env:ROGUE_NATIVE_BRIDGE_RETRY -ErrorAction SilentlyContinue
     $nativeExe = Join-Path $env:USERPROFILE '.rogue\bin\rogue-hook.exe'
+    $nativeLog = Join-Path $env:USERPROFILE '.rogue\hook-binary.log'
     if (Test-Path -LiteralPath $nativeExe -PathType Leaf) { Ok "Native bridge -> $nativeExe" }
+    elseif ((Get-Content -LiteralPath $nativeLog -Tail 1 -ErrorAction SilentlyContinue) -match 'not served to this organization') { }
     else { Warn2 'The native bridge was not installed (see %USERPROFILE%\.rogue\hook-binary.log); the hooks retry on their own.' }
     break
 }

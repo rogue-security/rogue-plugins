@@ -113,7 +113,11 @@ try {
     try {
         $resp = Invoke-RestMethod -Method Get -TimeoutSec 15 -Headers @{ 'x-rogue-api-key' = $creds.ROGUE_API_KEY } `
             -Uri "$base/api/v1/hooks/download?version=$version&os=$os&arch=$arch"
-    } catch { Give-Up "no download URL for $platform" }
+    } catch {
+        # 404: the API does not serve the binary to this organization. install.ps1 matches this text.
+        if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) { Give-Up 'not served to this organization' }
+        Give-Up "no download URL for $platform"
+    }
     if (-not $resp.url) { Give-Up "no download URL for $platform" }
 
     # Staged beside the binary's own updates: on the same volume, so the move is a rename.

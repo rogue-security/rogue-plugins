@@ -1224,6 +1224,8 @@ install_native_bridge() {
     ROGUE_NATIVE_BRIDGE_RETRY=0 sh "$root/scripts/native-bridge-install.sh" "$root"
     if [ -x "$HOME/.rogue/bin/rogue-hook" ]; then
       ok "Native bridge → ${C_DIM}$HOME/.rogue/bin/rogue-hook${C_RESET}"
+    elif tail -n 1 "$HOME/.rogue/hook-binary.log" 2>/dev/null | grep -q 'not served to this organization'; then
+      :
     else
       warn "The native bridge was not installed (see ~/.rogue/hook-binary.log); the hooks retry on their own."
     fi

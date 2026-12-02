@@ -268,5 +268,15 @@ OUT="$(env ROGUE_API_KEY='' ROGUE_BASE_URL='' ROGUE_INSTALL_LIB_ONLY=1 \
 check "installed at the fixed path" "rogue-hook 0.1.0" "$(reported)"
 contains "and says so" "Native bridge" "$OUT"
 
+echo "an organization the API does not serve: nothing installed, and install.sh does not warn"
+rm -f "$BIN" "$HOME/.rogue/.native-bridge-attempt"
+touch "$SRV/not-served"
+OUT="$(env ROGUE_API_KEY='' ROGUE_BASE_URL='' ROGUE_INSTALL_LIB_ONLY=1 \
+  bash -c '. "$1/install.sh"; CURSOR_INSTALL_DIR="$2"; install_native_bridge' sh "$REPO" "$PLUGIN" 2>&1)"
+check "no binary" "absent" "$(installed)"
+contains "log reports it" "0.1.0: not served to this organization" "$(tail -n 1 "$HOME/.rogue/hook-binary.log")"
+check "install.sh prints nothing" "" "$OUT"
+rm -f "$SRV/not-served"
+
 [ "$fails" -eq 0 ] || { echo "FAIL: $fails check(s)"; exit 1; }
 echo "OK: native bridge hand-off and install"
