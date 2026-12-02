@@ -76,8 +76,10 @@ try {
     [Console]::OpenStandardInput().CopyTo($in)
     $body = $in.ToArray()
     if (-not $body.Length) { $body = [Text.Encoding]::UTF8.GetBytes('{}') }
-    # Grok also fires Stop at session shutdown (reason shutdown or channel_closed); only a real turn end is evaluated.
-    if ($EventName -eq 'Stop' -and [Text.Encoding]::UTF8.GetString($body) -notmatch '"reason"\s*:\s*"end_turn"') { Write-Out '{}'; exit 0 }
+    # Grok also fires Stop at session shutdown (reason shutdown or channel_closed); only a turn end is evaluated,
+    # and a Stop with no reason counts as one, as rogue-hook and the server read it.
+    $text = [Text.Encoding]::UTF8.GetString($body)
+    if ($EventName -eq 'Stop' -and $text -match '"reason"\s*:' -and $text -notmatch '"reason"\s*:\s*"end_turn"') { Write-Out '{}'; exit 0 }
 
     $apiKey = $creds['ROGUE_API_KEY']
     if (-not $apiKey) { Log 'outcome=unconfigured'; Write-Out '{}'; exit 0 }
@@ -100,9 +102,10 @@ try {
         'x-rogue-actor-email' = Clean $actor.Email; 'x-rogue-actor-name' = Clean $actor.Name
     }
     $code = '000'; $resp = ''
+    # Windows PowerShell can take seconds to start, inside Grok's 15 s hook timeout.
     try {
         $r = Invoke-WebRequest -Uri "$baseUrl/api/v1/hooks/grok_build" -Method Post -Headers $headers -ContentType 'application/json' `
-            -Body $body -UseBasicParsing -TimeoutSec 12 -ErrorAction Stop
+            -Body $body -UseBasicParsing -TimeoutSec 10 -ErrorAction Stop
         $code = [string]$r.StatusCode
         $resp = [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
     } catch {

@@ -68,6 +68,7 @@ check "forwards the payload unchanged" '[ "$(req "d[\"body\"]")" = "$TOOL" ]'
 start_mock '{}'
 check "a shutdown Stop is answered locally, never posted" '[ "$(hook Stop "$STOP_SHUTDOWN")" = "{}" ] && [ ! -e "$H/req.json" ]'
 check "a turn-end Stop is posted" '[ "$(hook Stop "$STOP_TURN")" = "{}" ] && [ "$(req "d[\"headers\"][\"x-rogue-event\"]")" = Stop ]'
+check "a Stop with no reason is posted" 'rm -f "$H/req.json"; hook Stop "{\"hook_event_name\":\"Stop\"}" >/dev/null; [ -e "$H/req.json" ]'
 start_mock '<html>proxy login</html>'
 check "fails open on a non-JSON 200" '[ "$(hook UserPromptSubmit)" = "{}" ] && grep -q "nonjson=1" "$H/.rogue/logs/grok_build.log"'
 start_mock "$deny" 500
@@ -85,6 +86,8 @@ check "Claude hook stands down inside Grok despite an inherited entrypoint" '[ "
 check "Claude heartbeat stands down inside Grok" 'rm -f "$H/req.json"; env CLAUDE_CODE_ENTRYPOINT=cli GROK_HOOK_EVENT=session_start CLAUDE_PLUGIN_ROOT="$CLAUDE_ENV" sh "$CLAUDE_ENV/scripts/heartbeat.sh" SessionStart; sleep 0.3; [ ! -e "$H/req.json" ]'
 check "Cursor hook still posts outside Grok" 'cursor_hook >/dev/null; [ -e "$H/req.json" ]'
 check "Cursor hook stands down inside Grok" '[ "$(cursor_hook GROK_HOOK_EVENT=pre_tool_use)" = "{}" ] && [ ! -e "$H/req.json" ]'
+check "Claude hook still posts under Grok without Rogue's Grok hooks" 'claude_hook GROK_HOOK_EVENT=pre_tool_use GROK_HOME="$P/no-grok" >/dev/null; [ -e "$H/req.json" ]'
+check "Cursor hook still posts under Grok without Rogue's Grok hooks" 'cursor_hook GROK_HOOK_EVENT=pre_tool_use GROK_HOME="$P/no-grok" >/dev/null; [ -e "$H/req.json" ]'
 
 kill "$MOCK_PID" 2>/dev/null; wait "$MOCK_PID" 2>/dev/null; MOCK_PID=""
 check "fails open when unreachable" '[ "$(hook PreToolUse)" = "{}" ]'

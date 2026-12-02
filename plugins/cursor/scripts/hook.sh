@@ -73,7 +73,8 @@ case "$(uname -s 2>/dev/null)" in
   MINGW*|MSYS*|CYGWIN*) dbg "Git Bash (uname) -> stand down"; printf '{}'; exit 0 ;;
 esac
 # Grok can run Cursor's hooks too; its own plugin reports them.
-[ -z "${GROK_HOOK_EVENT:-}" ] || { printf '{}'; exit 0; }
+# Only when Rogue's Grok hooks are installed to report it: the variable alone is inheritable.
+if [ -n "${GROK_HOOK_EVENT:-}" ] && { grep -qsE 'grok-bridge|rogue-hook grok_build' /etc/grok/managed_config.toml || { [ "${ROGUE_HOOK_SOURCE:-}" != managed ] && [ -f "${GROK_HOME:-$HOME/.grok}/hooks/rogue-security.json" ]; }; }; then printf '{}'; exit 0; fi
 
 [ -n "$event" ] || { printf '{}'; exit 0; }
 dbg "event=$event"

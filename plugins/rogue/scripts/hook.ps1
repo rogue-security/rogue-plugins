@@ -362,7 +362,8 @@ try {
 # guard on the version to avoid a false stand-down there.
 if ($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows) { Write-Raw '{}'; exit 0 }
 # Grok runs Claude's hooks too, with a CLAUDE_CODE_ENTRYPOINT a parent shell may leave; its own plugin reports them.
-if ($env:GROK_HOOK_EVENT) { Write-Raw '{}'; exit 0 }
+# Only when Rogue's Grok hooks are installed to report it: the variable alone is inheritable.
+if ($env:GROK_HOOK_EVENT -and $env:ROGUE_HOOK_SOURCE -ne 'managed' -and (Test-Path -LiteralPath (Join-Path $(if ($env:GROK_HOME) { $env:GROK_HOME } else { Join-Path $HOME '.grok' }) 'hooks/rogue-security.json') -PathType Leaf)) { Write-Raw '{}'; exit 0 }
 
 # Run only when Claude Code is the one invoking the hook (mirrors hook.sh's gate;
 # matches the "run hooks only when claude executes them" fix).

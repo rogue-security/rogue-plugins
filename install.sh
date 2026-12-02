@@ -1074,9 +1074,6 @@ install_cortex() {
   [ "$rc" = 0 ] || { warn "Cortex Code hook installation failed."; return 1; }
 }
 
-# ── CLI flags ─────────────────────────────────────────────────────────────────
-# Accepts `--flag=value` and `--flag value`. Sets the same globals the env knobs
-# do, so the rest of the script is flag-agnostic. CLI flags override env vars.
 # install_grok_build [--managed]: the Grok CLI bridge installs itself from its release asset.
 install_grok_build() {
   local tmp asset url
@@ -1096,6 +1093,10 @@ install_grok_build() {
   [ "$rc" = 0 ] || { warn "Grok CLI hook installation failed."; return 1; }
 }
 
+
+# ── CLI flags ─────────────────────────────────────────────────────────────────
+# Accepts `--flag=value` and `--flag value`. Sets the same globals the env knobs
+# do, so the rest of the script is flag-agnostic. CLI flags override env vars.
 # ── Managed Claude Code hooks (--managed) ─────────────────────────────────────
 # An MDM runs this as root. Claude Code runs managed-settings hooks even under --bare,
 # CLAUDE_CODE_SIMPLE, --safe-mode or a user's disableAllHooks; plugin hooks run under

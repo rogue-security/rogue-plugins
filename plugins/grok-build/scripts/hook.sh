@@ -8,8 +8,9 @@ EVENT="${1:-unknown}"
 # A Rogue-owned /etc/grok/managed_config.toml (install.sh --managed) reports every event on this machine.
 if [ "${ROGUE_HOOK_SOURCE:-}" != managed ] && head -n 1 /etc/grok/managed_config.toml 2>/dev/null | grep -q '^# Managed by Rogue Security'; then echo '{}'; exit 0; fi
 INPUT="$(cat)"
-# Grok also fires Stop at session shutdown (reason shutdown or channel_closed); only a real turn end is evaluated.
-if [ "$EVENT" = Stop ] && ! printf '%s' "$INPUT" | grep -Eq '"reason"[[:space:]]*:[[:space:]]*"end_turn"'; then echo '{}'; exit 0; fi
+# Grok also fires Stop at session shutdown (reason shutdown or channel_closed); only a turn end is evaluated,
+# and a Stop with no reason counts as one, as rogue-hook and the server read it.
+if [ "$EVENT" = Stop ] && printf '%s' "$INPUT" | grep -Eq '"reason"[[:space:]]*:' && ! printf '%s' "$INPUT" | grep -Eq '"reason"[[:space:]]*:[[:space:]]*"end_turn"'; then echo '{}'; exit 0; fi
 
 # Managed hooks read only the root-owned files, so a user's ~/.rogue-env cannot redirect them.
 _user_env="$HOME/.rogue-env"; _need_root=0

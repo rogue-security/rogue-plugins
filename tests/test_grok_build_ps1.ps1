@@ -136,6 +136,11 @@ try {
             $before = @(Get-Requests).Count
             $out = ('{"tool_name":"Bash"}' | & $PsExe -NoProfile -File ([IO.Path]::Combine($copy, 'scripts', 'hook.ps1')) PreToolUse | Out-String).Trim()
             Check "$($plugin[0]) hook.ps1 stands down inside Grok" { $out -eq '{}' -and @(Get-Requests).Count -eq $before }
+            $savedGrokHome = $env:GROK_HOME; $env:GROK_HOME = Join-Path $H 'no-grok'
+            $before = @(Get-Requests).Count
+            '{"tool_name":"Bash"}' | & $PsExe -NoProfile -File ([IO.Path]::Combine($copy, 'scripts', 'hook.ps1')) PreToolUse | Out-Null
+            Check "$($plugin[0]) hook.ps1 still reports under Grok without Rogue's Grok hooks" { @(Get-Requests).Count -gt $before }
+            $env:GROK_HOME = $savedGrokHome
             Remove-Item Env:GROK_HOOK_EVENT, Env:CLAUDE_CODE_ENTRYPOINT
         }
     }
