@@ -152,7 +152,8 @@ try {
     Check 'status fails after uninstall' { -not (Run @('-Status')) }
 } finally {
     Get-Job -ErrorAction SilentlyContinue | Remove-Job -Force -ErrorAction SilentlyContinue
-    Remove-Item -Recurse -Force $H
+    # The detached log shipper may still hold files under $H; a leftover temp folder is fine.
+    Remove-Item -Recurse -Force $H -ErrorAction SilentlyContinue
 }
 if ($script:fails) { Write-Host "$($script:fails) failed"; exit 1 }
 Write-Host 'all Grok CLI PowerShell tests passed'

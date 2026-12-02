@@ -14,11 +14,13 @@ if [ "$EVENT" = Stop ] && printf '%s' "$INPUT" | grep -Eq '"reason"[[:space:]]*:
 
 # Managed hooks read only the root-owned files, so a user's ~/.rogue-env cannot redirect them.
 _user_env="$HOME/.rogue-env"; _need_root=0
-[ "${ROGUE_HOOK_SOURCE:-}" = managed ] && { _user_env=""; _need_root=1; }
+# Nor can an exported ROGUE_BASE_URL or ROGUE_API_KEY: only the root-owned file sets them.
+[ "${ROGUE_HOOK_SOURCE:-}" = managed ] && { _user_env=""; _need_root=1; unset ROGUE_BASE_URL ROGUE_API_KEY; }
 . "$PLUGIN_ROOT/scripts/env-file.sh"
 for file in /etc/rogue/env "$PLUGIN_ROOT/env" ${_user_env:+"$_user_env"}; do
   if rogue_env_is_trusted "$file" "$_need_root" && grep -Eq "^[[:space:]]*(export[[:space:]]+)?ROGUE_API_KEY=[\"']?[^\"'[:space:]]" "$file"; then
-    . "$file"; break
+    # A file sh cannot parse would end the hook with status 2, which Grok reads as a deny.
+    ( . "$file" ) >/dev/null 2>&1 && . "$file"; break
   fi
 done
 . "$PLUGIN_ROOT/scripts/install-id.sh"

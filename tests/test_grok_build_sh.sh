@@ -18,7 +18,8 @@ export HOME="$H"; unset GROK_HOME GROK_HOOK_EVENT CLAUDE_CODE_ENTRYPOINT ROGUE_A
 G="$H/.grok"; DEST="$G/rogue-security"; HOOKS="$G/hooks/rogue-security.json"
 run() { bash "$INSTALL" "$@" >/dev/null 2>"$H/err"; }
 # A developer machine may hold a real /etc/rogue/env, which every bridge reads first; point copies at a missing file.
-isolate() { sed -i.bak "s|/etc/rogue/env|$P/no-machine-env|g" "$@"; }
+# Likewise the machine's managed Grok config, which would stand the Claude and Cursor copies down.
+isolate() { sed -i.bak -e "s|/etc/rogue/env|$P/no-machine-env|g" -e "s|/etc/grok/managed_config.toml|$P/no-grok-managed|g" "$@"; }
 
 mkdir -p "$G/hooks"; echo '{"hooks":{}}' > "$G/hooks/mine.json"
 check "fresh install" 'run && [ -r "$DEST/plugin.json" ] && [ -r "$DEST/scripts/hook.sh" ] && [ -r "$HOOKS" ]'
@@ -46,6 +47,10 @@ check "a path Grok would expand is refused" '! GROK_HOME="$H/a\$b" run && [ ! -e
 isolate "$DEST/scripts/hook.sh" "$DEST/scripts/ship-logs.sh"
 cmd="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["hooks"]["PreToolUse"][0]["hooks"][0]["command"])' "$HOOKS")"
 check "stored hook command runs unconfigured" '[ "$(echo "{}" | sh -c "$cmd")" = "{}" ] && grep -q "provider=grok_build surface=grok_build_cli event=PreToolUse outcome=unconfigured" "$H/.rogue/logs/grok_build.log"'
+printf "ROGUE_API_KEY=x\nROGUE_ACTOR_NAME=O'Brien\n" > "$H/.rogue-env"; chmod 600 "$H/.rogue-env"
+# dash (Debian's sh) exits on the parse error where bash carries on.
+SH=$(command -v dash || echo sh)
+check "an env file sh cannot parse fails open with status 0" 'out=$(echo "{}" | "$SH" "$DEST/scripts/hook.sh" PreToolUse); rc=$?; [ "$rc" = 0 ] && [ "$out" = "{}" ]'
 
 PORT=$((RANDOM % 10000 + 30000))
 printf "ROGUE_API_KEY='rg_test'\nROGUE_BASE_URL='http://127.0.0.1:%s'\n" "$PORT" > "$H/.rogue-env"; chmod 600 "$H/.rogue-env"
@@ -120,7 +125,8 @@ check "managed uninstall removes its file and bridge" 'mrun --uninstall && [ ! -
 printf '[hooks]\n# admin owned\n' > "$SYS/managed_config.toml"; cp "$SYS/managed_config.toml" "$P/foreign"
 check "a foreign managed_config.toml is left unchanged and the snippet printed" '! mrun && cmp -s "$P/foreign" "$SYS/managed_config.toml" && grep -q "Merge these hooks" "$H/err" && grep -q "\[\[hooks.PreToolUse\]\]" "$H/err" && [ -r "$P/bridge/scripts/hook.sh" ]'
 check "managed uninstall keeps a foreign file" 'mrun --uninstall; cmp -s "$P/foreign" "$SYS/managed_config.toml"'
-check "--managed needs root" '! bash "$INSTALL" --managed >/dev/null 2>"$H/err" && grep -q "must run as root" "$H/err" || [ "$(id -u)" = 0 ]'
+# As root this would install the real managed bridge, so it runs only for other users.
+check "--managed needs root" '[ "$(id -u)" = 0 ] || { ! bash "$INSTALL" --managed >/dev/null 2>"$H/err" && grep -q "must run as root" "$H/err"; }'
 
 # Root install.sh: detection and --managed dispatch, with installers stubbed.
 lib() { env -i PATH="$1" HOME="$2" ROGUE_INSTALL_LIB_ONLY=1 NO_COLOR=1 /bin/bash -c '. "$0/install.sh" </dev/null; '"$3" "$REPO"; }
