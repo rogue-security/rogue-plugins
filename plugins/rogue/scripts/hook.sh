@@ -205,6 +205,7 @@ RESP=$(printf '%s' "$PAYLOAD" | curl -sS -X POST "${ROGUE_BASE_URL:-https://api.
   -H "x-rogue-version: $ROGUE_INSTALL_VERSION" \
   -H "x-rogue-actor-email: $ROGUE_ACTOR_EMAIL" \
   -H "x-rogue-actor-name: $ROGUE_ACTOR_NAME" \
+  -H "x-rogue-remote-control: ${CLAUDE_CODE_BRIDGE_SESSION_ID:-}" \
   -H 'Content-Type: application/json' \
   --data-binary @- --max-time 15 || echo '{}')
 
