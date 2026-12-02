@@ -106,7 +106,17 @@ contains "presigned URL is fetched intact" "/blob?X-Amz-Signature=abc&X-Amz-Expi
 
 echo "binary present: hook.sh hands the event, its payload and the plugin root to it"
 check "native answer relayed" "{\"native\":\"claude PreToolUse root=$PLUGIN\",\"stdin\":{\"tool_name\":\"Bash\"}}" "$(hook PreToolUse '{"tool_name":"Bash"}')"
-check "managed hooks never hand off" '{}' "$(hook PreToolUse '{}' ROGUE_HOOK_SOURCE=managed ROGUE_API_KEY='' HOME="$WORK/empty")"
+check "managed hooks outside the endpoint's bridge never hand off" '{}' "$(hook PreToolUse '{}' ROGUE_HOOK_SOURCE=managed ROGUE_API_KEY='')"
+# The endpoint's bridge sits in its app bundle. Its managed hooks take the binary from the account's
+# home only; `id` names an account that does not exist, so no real home's binary runs here.
+ENDPOINT_BRIDGE="$WORK/Rogue Security.app/Contents/Resources/claude-bridge"
+mkdir -p "${ENDPOINT_BRIDGE%/*}" "$WORK/no-account"
+cp -R "$PLUGIN" "$ENDPOINT_BRIDGE"
+printf '#!/bin/sh\necho rogue-no-such-account\n' > "$WORK/no-account/id"
+chmod 755 "$WORK/no-account/id"
+check "endpoint managed hooks ignore \$HOME and ROGUE_NATIVE_BRIDGE_DIR" '{}' \
+  "$(hook PreToolUse '{}' CLAUDE_PLUGIN_ROOT="$ENDPOINT_BRIDGE" ROGUE_HOOK_SOURCE=managed ROGUE_API_KEY='' \
+     ROGUE_NATIVE_BRIDGE_DIR="$BIN_DIR" PATH="$WORK/no-account:$PATH")"
 check "ROGUE_NATIVE_BRIDGE=0 keeps the script" '{}' "$(hook PreToolUse '{}' ROGUE_NATIVE_BRIDGE=0 ROGUE_API_KEY='' HOME="$WORK/empty")"
 check "ROGUE_NATIVE_BRIDGE_CLAUDE=0 keeps the script" '{}' "$(hook PreToolUse '{}' ROGUE_NATIVE_BRIDGE_CLAUDE=0 ROGUE_API_KEY='' HOME="$WORK/empty")"
 check "a relative plugin root never hands off" '{}' "$(cd "$WORK" && printf '{}' | env CLAUDE_CODE_ENTRYPOINT=cli CLAUDE_PLUGIN_ROOT=plugin ROGUE_API_KEY='' HOME="$WORK/empty" "$SH" plugin/scripts/hook.sh PreToolUse)"

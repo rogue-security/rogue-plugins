@@ -14,9 +14,13 @@
 # and sha256 of the first download), the script starts native-bridge-install.sh detached and
 # carries on doing the job itself, so no event ever waits for a download.
 #
-# Managed hooks, a relative plugin root, a kill switch or a binary (or any directory above it)
-# that another user could replace all mean: stay on the script. The last never starts the
-# installer.
+# A relative plugin root, a kill switch or a binary (or any directory above it) that another user
+# could replace all mean: stay on the script. The last never starts the installer.
+#
+# Managed hooks (ROGUE_HOOK_SOURCE=managed) hand off only from the Rogue endpoint's bridge, the
+# claude-bridge inside its app bundle: there the endpoint's anti-tamper lets nothing but the signed
+# rogue-hook run from ~/.rogue/bin. They take that directory from the account's home, never from
+# $HOME or ROGUE_NATIVE_BRIDGE_DIR, which the user sets, and never start the installer.
 #   ROGUE_NATIVE_BRIDGE=0           every family stays on its script bridge
 #   ROGUE_NATIVE_BRIDGE_<FAMILY>=0  one family does (CLAUDE, CODEX, CURSOR, COPILOT, ANTIGRAVITY,
 #                                   KIRO, MUSE, CORTEX, GEMINI)
@@ -37,9 +41,10 @@ rogue_native_dir() {
 # rogue_native_handoff <plugin-root> <family> <rogue-hook args...>
 # Returns only when the script bridge should keep the job.
 rogue_native_handoff() {
-  _rn_root="$1"; _rn_family="$2"
-  # Managed hooks read only root-owned files; a user-writable binary must never run for them.
-  [ "${ROGUE_HOOK_SOURCE:-}" = managed ] && return 0
+  _rn_root="$1"; _rn_family="$2"; _rn_managed=0
+  if [ "${ROGUE_HOOK_SOURCE:-}" = managed ]; then
+    case "$_rn_root" in /*.app/Contents/Resources/claude-bridge) _rn_managed=1 ;; *) return 0 ;; esac
+  fi
   [ "${ROGUE_NATIVE_BRIDGE:-1}" = 0 ] && return 0
   case "$_rn_family" in
     claude)      _rn_off="${ROGUE_NATIVE_BRIDGE_CLAUDE:-1}" ;;
@@ -56,7 +61,15 @@ rogue_native_handoff() {
   # A relative root resolves against the agent's working directory - a repository could plant
   # its own pin and binary there.
   case "$_rn_root" in /*) ;; *) return 0 ;; esac
-  _rn_bin="$(rogue_native_dir)/rogue-hook"
+  if [ "$_rn_managed" = 1 ]; then
+    _rn_user="$(id -un 2>/dev/null)"
+    case "$_rn_user" in ''|-*|*[!A-Za-z0-9._-]*) return 0 ;; esac
+    eval "_rn_home=~$_rn_user"
+    case "$_rn_home" in /*) ;; *) return 0 ;; esac
+    _rn_bin="$_rn_home/.rogue/bin/rogue-hook"
+  else
+    _rn_bin="$(rogue_native_dir)/rogue-hook"
+  fi
   # The binary gets the payload and the API key: it runs, or is installed, only where no other user
   # can replace it or any directory above it (env-file.sh holds the rule).
   if ! command -v rogue_nearest_dir_is_protected >/dev/null 2>&1; then
@@ -70,6 +83,7 @@ rogue_native_handoff() {
     ROGUE_PLUGIN_ROOT="$_rn_root"; export ROGUE_PLUGIN_ROOT
     exec "$_rn_bin" "$@"
   fi
+  [ "$_rn_managed" = 1 ] && return 0
   if [ -n "$(rogue_native_pinned_version "$_rn_root")" ] && [ -r "$_rn_root/scripts/native-bridge-install.sh" ]; then
     ( nohup sh "$_rn_root/scripts/native-bridge-install.sh" "$_rn_root" \
         </dev/null >/dev/null 2>&1 & ) 2>/dev/null
