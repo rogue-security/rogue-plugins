@@ -51,6 +51,8 @@
     Install only for Snowflake Cortex Code CLI and Desktop.
 .PARAMETER Muse
     Install only for Muse Code.
+.PARAMETER GrokBuild
+    Install only for the Grok CLI (Grok Build TUI, grok).
 #>
 [CmdletBinding()]
 param(
@@ -68,7 +70,8 @@ param(
     [switch]$Antigravity,
     [switch]$Kiro,
     [switch]$Muse,
-    [switch]$Cortex
+    [switch]$Cortex,
+    [switch]$GrokBuild
 )
 
 $ErrorActionPreference = 'Stop'
@@ -474,6 +477,7 @@ function Register-ApiKey {
         elseif ($hasKiro)    { $scFamily = 'kiro';    $scAgent = 'kiro_cli' }
         elseif ($hasMuse)    { $scFamily = 'muse';    $scAgent = 'muse_code' }
         elseif ($hasCortex)  { $scFamily = 'cortex'; $scAgent = if (Test-CortexCliInstalled) { 'cortex_code_cli' } else { 'cortex_code_desktop' } }
+        elseif ($hasGrokBuild) { $scFamily = 'grok_build'; $scAgent = 'grok_build_cli' }
         $body = @{ agent_family = $scFamily; agent = $scAgent; host = $hostName; actor_email = $ActorEmail } | ConvertTo-Json -Compress
         $bytes = [System.Text.Encoding]::UTF8.GetBytes($body)
         $resp = Invoke-WebRequest -Uri "$($Url.TrimEnd('/'))/api/v1/hooks/status" -Method Post `
@@ -626,6 +630,14 @@ function Test-CortexCliInstalled {
     return $false
 }
 
+# Other tools ship a `grok`, so one on PATH counts only when it lives in a .grok folder.
+function Test-GrokBuildInstalled {
+    $grokDir = if ($env:GROK_HOME) { $env:GROK_HOME } else { Join-Path $env:USERPROFILE '.grok' }
+    if (Test-Path -LiteralPath $grokDir -PathType Container) { return $true }
+    $grok = (Get-Command grok -ErrorAction SilentlyContinue).Source
+    return [bool]($grok -and $grok -match '[\\/]\.grok[\\/]')
+}
+
 function Test-CortexInstalled {
     $config = if ($env:CORTEX_HOME) { $env:CORTEX_HOME } elseif ($env:SNOWFLAKE_HOME) { Join-Path $env:SNOWFLAKE_HOME 'cortex' } else { [IO.Path]::Combine($env:USERPROFILE, '.snowflake', 'cortex') }
     return (Test-Path -LiteralPath $config -PathType Container) -or (Test-CortexCliInstalled)
@@ -658,7 +670,7 @@ Write-Host "Rogue Security (Windows)" -ForegroundColor Cyan
 # agent still needs its binary; Cursor is a plain file copy, so it installs regardless.
 # Antigravity has no `antigravity` binary on PATH — detect the `agy` CLI or its data
 # dirs under %USERPROFILE%\.gemini (IDE and/or manual-CLI installs).
-$explicit = $Claude -or $Codex -or $Cursor -or $Gemini -or $Copilot -or $Antigravity -or $Kiro -or $Muse -or $Cortex
+$explicit = $Claude -or $Codex -or $Cursor -or $Gemini -or $Copilot -or $Antigravity -or $Kiro -or $Muse -or $Cortex -or $GrokBuild
 if ($explicit) {
     $hasClaude      = [bool]$Claude
     $hasCodex       = [bool]$Codex
@@ -669,6 +681,8 @@ if ($explicit) {
     $hasKiro        = [bool]$Kiro
     $hasMuse        = [bool]$Muse
     $hasCortex      = [bool]$Cortex
+    $hasGrokBuild   = [bool]$GrokBuild
+    if ($hasGrokBuild -and -not (Test-GrokBuildInstalled)) { Die "-GrokBuild requested but no Grok CLI install was detected (looked for: GROK_HOME or %USERPROFILE%\.grok, grok on PATH). Install the Grok CLI first." }
     if ($hasCortex -and -not (Test-CortexInstalled)) { Die "-Cortex requested but no Cortex Code install was detected. Start Cortex Code once, then retry." }
     if ($hasClaude -and -not (Get-Command claude -ErrorAction SilentlyContinue)) {
         Die "-Claude requested but the 'claude' CLI is not on PATH. Install Claude Code (https://claude.com/code) first."
@@ -701,8 +715,9 @@ if ($explicit) {
     $hasKiro        = Test-KiroInstalled
     $hasMuse        = [bool](Get-Command muse -ErrorAction SilentlyContinue)
     $hasCortex      = Test-CortexInstalled
-    if (-not ($hasClaude -or $hasCodex -or $hasCursor -or $hasGemini -or $hasCopilot -or $hasAntigravity -or $hasKiro -or $hasMuse -or $hasCortex)) {
-        Die "No supported coding agent found (looked for: claude, codex, cursor, gemini, copilot, antigravity, kiro, muse, cortex). Install Claude Code (https://claude.com/code), OpenAI Codex, Cursor (https://cursor.com), Gemini CLI (https://geminicli.com), GitHub Copilot CLI (https://github.com/github/copilot-cli), Google Antigravity, Kiro (https://kiro.dev), or Muse Code first."
+    $hasGrokBuild   = Test-GrokBuildInstalled
+    if (-not ($hasClaude -or $hasCodex -or $hasCursor -or $hasGemini -or $hasCopilot -or $hasAntigravity -or $hasKiro -or $hasMuse -or $hasCortex -or $hasGrokBuild)) {
+        Die "No supported coding agent found (looked for: claude, codex, cursor, gemini, copilot, antigravity, kiro, muse, cortex, grok). Install Claude Code (https://claude.com/code), OpenAI Codex, Cursor (https://cursor.com), Gemini CLI (https://geminicli.com), GitHub Copilot CLI (https://github.com/github/copilot-cli), Google Antigravity, Kiro (https://kiro.dev), or Muse Code first."
     }
 }
 # Claude shells out to git to clone the marketplace; git is required only for it.
@@ -998,6 +1013,37 @@ if ($hasCortex) {
     } catch {
         if ($Cortex) { throw }
         Warn2 "Cortex Code hooks not installed ($($_.Exception.Message)). If the asset isn't published yet, re-run the installer once it is."
+    } finally {
+        Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+    }
+}
+
+# The Grok CLI loads Rogue's hooks file from %USERPROFILE%\.grok\hooks; its installer writes it.
+if ($hasGrokBuild) {
+    Write-Host ""
+    Write-Host "Rogue Security - Grok CLI" -ForegroundColor Cyan
+    $asset = 'rogue-plugin-grok-build.tar.gz'
+    if ($env:ROGUE_PLUGIN_VERSION) {
+        $url = "https://github.com/$PluginRepo/releases/download/$($env:ROGUE_PLUGIN_VERSION)/$asset"
+    } else {
+        $url = "https://github.com/$PluginRepo/releases/latest/download/$asset"
+    }
+    $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("rogue-grok-build-" + [System.IO.Path]::GetRandomFileName())
+    New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+    try {
+        Log "Downloading plugin $asset"
+        $tarball = Join-Path $tmp 'p.tar.gz'
+        Invoke-WebRequest -Uri $url -OutFile $tarball -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
+        & tar -xzf $tarball -C $tmp
+        if ($LASTEXITCODE -ne 0) { throw "Could not extract the Grok CLI plugin tarball (is 'tar' available?)." }
+        $grokInstaller = [System.IO.Path]::Combine($tmp, 'rogue-plugin-grok-build', 'scripts', 'install.ps1')
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $grokInstaller
+        if ($LASTEXITCODE -ne 0) { throw 'the Grok CLI hook installer failed' }
+        Ok 'Grok CLI hooks installed'
+        Warn2 'Interactive grok sessions run these hooks only in folders you trust (/hooks-trust); grok -p and your home folder count as trusted.'
+    } catch {
+        if ($GrokBuild) { throw }
+        Warn2 "Grok CLI hooks not installed ($($_.Exception.Message)). If the asset isn't published yet, re-run the installer once it is."
     } finally {
         Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
     }

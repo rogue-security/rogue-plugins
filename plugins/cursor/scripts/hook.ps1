@@ -750,6 +750,8 @@ try {
 # $IsWindows exists only in PowerShell 6+. In 5.1 (Windows-only) it is $null,
 # so guard on the version to avoid a false stand-down there.
 if ($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows) { Write-Raw '{}'; exit 0 }
+# Grok can run Cursor's hooks too; its own plugin reports them.
+if ($env:GROK_HOOK_EVENT) { Write-Raw '{}'; exit 0 }
 
 if (-not $EventName) { Dbg "no event name -> {}"; Write-Raw '{}'; exit 0 }
 Dbg "event=$EventName"

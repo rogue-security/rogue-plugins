@@ -30,6 +30,8 @@ TRIGGER="${1:-SessionStart}"
 case "$(uname -s 2>/dev/null)" in
   MINGW*|MSYS*|CYGWIN*) exit 0 ;;
 esac
+# Grok runs Claude's hooks too; a Grok session is not a Claude one, and its own plugin reports it.
+[ -z "${GROK_HOOK_EVENT:-}" ] || exit 0
 
 # The first trusted env file holding ROGUE_API_KEY is used alone: machine, bundled, user.
 # Managed hooks read only the root-owned files, as in hook.sh.

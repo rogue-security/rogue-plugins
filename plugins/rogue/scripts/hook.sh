@@ -11,6 +11,8 @@ EVENT="$1"
 case "$(uname -s 2>/dev/null)" in
   MINGW*|MSYS*|CYGWIN*) echo '{}'; exit 0 ;;
 esac
+# Grok runs Claude's hooks too, with a CLAUDE_CODE_ENTRYPOINT a parent shell may leave; its own plugin reports them.
+[ -n "${GROK_HOOK_EVENT:-}" ] && echo '{}' && exit 0
 
 # The first trusted env file holding ROGUE_API_KEY is used alone: machine, bundled, user.
 # Managed hooks (ROGUE_HOOK_SOURCE=managed, see managed-settings.json) read only the

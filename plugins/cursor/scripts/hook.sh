@@ -72,6 +72,8 @@ err() { printf '[rogue] error: %s\n' "$*" >&2; return 0; }
 case "$(uname -s 2>/dev/null)" in
   MINGW*|MSYS*|CYGWIN*) dbg "Git Bash (uname) -> stand down"; printf '{}'; exit 0 ;;
 esac
+# Grok can run Cursor's hooks too; its own plugin reports them.
+[ -z "${GROK_HOOK_EVENT:-}" ] || { printf '{}'; exit 0; }
 
 [ -n "$event" ] || { printf '{}'; exit 0; }
 dbg "event=$event"

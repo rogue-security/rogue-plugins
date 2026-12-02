@@ -35,16 +35,16 @@ SRC="$REPO/scripts/shared"
 # plugins/rogue keeps its own (it ranks CLAUDE_CODE_USER_EMAIL above git and
 # screens the Cowork sandbox identity).
 ROWS=(
-  "ship-logs.sh|rogue codex cursor copilot antigravity kiro muse cortex"
-  "ship-logs.ps1|rogue codex cursor copilot antigravity kiro muse cortex"
+  "ship-logs.sh|rogue codex cursor copilot antigravity kiro muse cortex grok-build"
+  "ship-logs.ps1|rogue codex cursor copilot antigravity kiro muse cortex grok-build"
   "beacon.sh|rogue codex cursor copilot antigravity kiro muse"
   "beacon.ps1|rogue codex cursor copilot antigravity kiro muse"
-  "env-file.sh|rogue codex cursor copilot antigravity kiro muse cortex"
-  "env-file.ps1|rogue codex cursor copilot antigravity kiro muse cortex"
-  "git-identity.sh|rogue codex cursor copilot antigravity kiro muse cortex"
-  "git-identity.ps1|rogue codex cursor copilot antigravity kiro muse cortex"
-  "actor.sh|codex cursor copilot antigravity kiro muse cortex"
-  "actor.ps1|codex cursor copilot antigravity kiro muse cortex"
+  "env-file.sh|rogue codex cursor copilot antigravity kiro muse cortex grok-build"
+  "env-file.ps1|rogue codex cursor copilot antigravity kiro muse cortex grok-build"
+  "git-identity.sh|rogue codex cursor copilot antigravity kiro muse cortex grok-build"
+  "git-identity.ps1|rogue codex cursor copilot antigravity kiro muse cortex grok-build"
+  "actor.sh|codex cursor copilot antigravity kiro muse cortex grok-build"
+  "actor.ps1|codex cursor copilot antigravity kiro muse cortex grok-build"
 )
 
 # An unrecognized argument is an ERROR, not a silent write: the two modes have
