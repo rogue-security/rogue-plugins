@@ -105,8 +105,11 @@ WANT="$(pinned "$PLATFORM")"
 command -v curl >/dev/null 2>&1 || give_up "no curl"
 
 BASE="${ROGUE_BASE_URL:-https://api.rogue.security}"
-ANSWER="$(curl -fsS --max-time 15 -H "x-rogue-api-key: $ROGUE_API_KEY" \
+ANSWER="$(curl -sS --max-time 15 -w ' %{http_code}' -H "x-rogue-api-key: $ROGUE_API_KEY" \
   "${BASE%/}/api/v1/hooks/download?version=$VERSION&os=$OS&arch=$ARCH" 2>/dev/null)"
+# 404: the API does not serve the binary to this organization. install.sh matches this text.
+[ "${ANSWER##* }" = 404 ] && give_up "not served to this organization"
+case "${ANSWER##* }" in 2??) ANSWER="${ANSWER% *}" ;; *) ANSWER="" ;; esac
 field() { printf '%s' "$ANSWER" | sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" | head -n 1; }
 URL="$(field url | sed 's/\\u0026/\&/g')"
 SIG="$(field signature)"
