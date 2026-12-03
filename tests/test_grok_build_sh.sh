@@ -126,8 +126,8 @@ printf '[hooks]\n# admin owned\n' > "$SYS/managed_config.toml"; cp "$SYS/managed
 check "a foreign managed_config.toml is left unchanged and the snippet printed" '! mrun && cmp -s "$P/foreign" "$SYS/managed_config.toml" && grep -q "Merge these hooks" "$H/err" && grep -q "\[\[hooks.PreToolUse\]\]" "$H/err" && [ -r "$P/bridge/scripts/hook.sh" ]'
 check "managed uninstall keeps a foreign file" 'mrun --uninstall; cmp -s "$P/foreign" "$SYS/managed_config.toml"'
 merged='[[hooks.PreToolUse.hooks]]\ncommand = "/usr/bin/env ROGUE_HOOK_SOURCE=managed /bin/sh /x/scripts/hook.sh PreToolUse"\n'
-printf "$merged" | sed 's/^/# /' >> "$SYS/managed_config.toml"
-check "a commented-out merged hook does not stand the per-user bridge down" 'n=$(lines) && echo "{}" | sh "$H/.grok/rogue-security/scripts/hook.sh" PreToolUse >/dev/null && [ "$(lines)" -gt "$n" ]'
+{ echo '# Managed by Rogue Security'; printf "$merged" | sed 's/^/# /'; } >> "$SYS/managed_config.toml"
+check "Rogue's marker with only commented-out hooks does not stand the per-user bridge down" 'n=$(lines) && echo "{}" | sh "$H/.grok/rogue-security/scripts/hook.sh" PreToolUse >/dev/null && [ "$(lines)" -gt "$n" ]'
 printf "$merged" >> "$SYS/managed_config.toml"
 check "hooks merged into a foreign managed file stand the per-user bridge down" 'n=$(lines) && [ "$(echo "{}" | sh "$H/.grok/rogue-security/scripts/hook.sh" PreToolUse)" = "{}" ] && [ "$(lines)" = "$n" ]'
 cp "$P/foreign" "$SYS/managed_config.toml"

@@ -6,7 +6,7 @@
 PLUGIN_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 EVENT="${1:-unknown}"
 # Rogue's managed hooks in /etc/grok/managed_config.toml (install.sh --managed, or merged by hand) report every event.
-if [ "${ROGUE_HOOK_SOURCE:-}" != managed ] && grep -Eq '^# Managed by Rogue Security|^[^#]*(grok-bridge|rogue-hook grok_build|ROGUE_HOOK_SOURCE=managed)' /etc/grok/managed_config.toml 2>/dev/null; then echo '{}'; exit 0; fi
+if [ "${ROGUE_HOOK_SOURCE:-}" != managed ] && grep -Eq '^[^#]*(grok-bridge|rogue-hook grok_build|ROGUE_HOOK_SOURCE=managed)' /etc/grok/managed_config.toml 2>/dev/null; then echo '{}'; exit 0; fi
 INPUT="$(cat)"
 # Grok also fires Stop at session shutdown (reason shutdown or channel_closed); only a turn end is evaluated,
 # and a Stop with no reason counts as one, as rogue-hook and the server read it.
