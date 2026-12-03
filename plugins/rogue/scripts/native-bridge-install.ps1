@@ -125,6 +125,8 @@ try {
     New-RogueDir $stage
     New-RogueDir $dir
     if (-not (Test-RogueDirChain $dir $dir)) { Give-Up "$dir is not protected from other users" }
+    # The probe below runs the staged file, so no other user may swap it after the hash check.
+    if (-not (Test-RogueDirChain $stage $stage)) { Give-Up "$stage is not protected from other users" }
     $tmp = Join-Path $stage "rogue-hook.first.$PID$(if ($onWindows) { '.exe' })"
     try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 -Uri $resp.url -OutFile $tmp } catch { Give-Up 'download failed' }
     $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $tmp).Hash.ToLowerInvariant()

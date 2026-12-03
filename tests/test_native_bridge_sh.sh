@@ -139,6 +139,12 @@ check "group-writable directory keeps the script" '{}' "$(hook PreToolUse '{}' R
 chmod 755 "$BIN_DIR"
 check "a protected binary runs again" "{\"native\":\"claude PreToolUse root=$PLUGIN\",\"stdin\":{}}" "$(hook PreToolUse '{}')"
 
+echo "a symlinked binary keeps the script, even when its target is protected"
+mkdir -p "$WORK/elsewhere"; cp "$BIN" "$WORK/elsewhere/rogue-hook"
+mv "$BIN" "$WORK/saved-bin"; ln -s "$WORK/elsewhere/rogue-hook" "$BIN"
+check "a symlinked binary keeps the script" '{}' "$(hook PreToolUse '{}' ROGUE_API_KEY='' ROGUE_NATIVE_BRIDGE_RETRY=0)"
+rm "$BIN"; mv "$WORK/saved-bin" "$BIN"
+
 echo "a binary the system refuses to start: the script sends the event itself"
 cp "$BIN" "$WORK/good-bin"
 # The launch fails before the binary reads anything, as when anti-tamper denies an unsigned one.
@@ -231,6 +237,16 @@ pin 0.3.0 "$(sha "$SRV/blob")"
 install
 check "no binary" "absent" "$(installed)"
 contains "log reports it" "does not run here" "$(log)"
+
+echo "a staging directory other users can write: nothing is downloaded or run"
+stub 0.1.0
+pin 0.1.0 "$(sha "$SRV/blob")"
+mkdir -p "$HOME/.rogue/updates"; chmod 775 "$HOME/.rogue/updates"
+install
+check "no binary" "absent" "$(installed)"
+check "no download" "" "$(grep '^/blob' "$SRV/requests")"
+contains "log reports it" "updates is not protected from other users" "$(log)"
+chmod 755 "$HOME/.rogue/updates"
 
 echo "a failed attempt is not retried inside the retry interval"
 install ROGUE_NATIVE_BRIDGE_RETRY=900
