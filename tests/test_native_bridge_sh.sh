@@ -153,6 +153,12 @@ printf '#!/nonexistent/interpreter\n' > "$BIN"
 check "the script answers" '{}' \
   "$(hook PreToolUse '{"tool_name":"Bash"}' ROGUE_BASE_URL="http://127.0.0.1:$PORT" ROGUE_NATIVE_BRIDGE_RETRY=0 2>/dev/null)"
 contains "with the payload the binary never read" '"tool_name":"Bash"' "$(cat "$SRV/posts")"
+# The macOS endpoint's anti-tamper refuses it by killing it before it runs.
+printf '#!/bin/sh\nkill -9 $$\n' > "$BIN"
+: > "$SRV/posts"
+check "a binary killed at launch: the script answers" '{}' \
+  "$(hook PreToolUse '{"tool_name":"Bash"}' ROGUE_BASE_URL="http://127.0.0.1:$PORT" ROGUE_NATIVE_BRIDGE_RETRY=0 2>/dev/null)"
+contains "and sends the payload" '"tool_name":"Bash"' "$(cat "$SRV/posts")"
 cat "$WORK/good-bin" > "$BIN"
 check "the binary runs again" "{\"native\":\"claude PreToolUse root=$PLUGIN\",\"stdin\":{}}" "$(hook PreToolUse '{}')"
 
