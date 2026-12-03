@@ -629,12 +629,24 @@ assert_eq "$posted27" "no" "unconfigured sends NO request (the mock's record is 
 # Case 12 pins that preToolUse MAY add the pre-image; this pins when it must
 # not. Asserted with assert_body_identical, so an attached-but-empty field
 # fails it too.
+# Native-only difference (rogue-security FIRE-2799): the backend diffs any
+# pre-image as text, so the native bridge skips only docx and xlsx, which wait
+# on backend decoders. A Write to a .png must carry its pre-image there, or the
+# secret it adds goes unscanned. hook.sh keeps its binary list.
 restart_mock '{}'
 HOME28="$(new_home)"
 PNG_TARGET="$HOME28/x.png"
 printf 'notreallyapng' > "$PNG_TARGET"
 run_hook "$HOME28" preToolUse "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$PNG_TARGET\",\"content\":\"x\"}}"
-assert_body_identical "no pre-image for a recognized binary extension"
+if [ "${ROGUE_TEST_BRIDGE:-script}" = native ]; then
+  assert_eq "$(posted_field rogueFilePreImageB64)" "bm90cmVhbGx5YXBuZw==" "the native bridge sends a .png pre-image"
+  DOCX_TARGET="$HOME28/r.docx"
+  printf 'notreallyadocx' > "$DOCX_TARGET"
+  run_hook "$HOME28" preToolUse "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$DOCX_TARGET\",\"content\":\"x\"}}"
+  assert_body_identical "no pre-image for a docx on the native bridge"
+else
+  assert_body_identical "no pre-image for a recognized binary extension"
+fi
 
 echo
 echo "All Cursor hook.sh tests passed (SH=$SH)."

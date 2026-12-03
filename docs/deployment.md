@@ -128,9 +128,8 @@ or login name says.
 `scripts/mdm-provision-actor.sh` writes `/etc/rogue/env` on the target
 device with the org API key and the assigned user's identity. It is the first
 file the hooks look at, and once it holds `ROGUE_API_KEY` it is the only one
-read: nothing from the bundled `env` is merged, so the script also pins
-`ROGUE_AUTO_UPDATE=0` (pass `--mode block` if the bundle was compiled with
-it). A file without the key is skipped whole, which is why the script refuses
+read: nothing from the bundled `env` is merged (pass `--mode block` if the
+bundle was compiled with it). A file without the key is skipped whole, which is why the script refuses
 to write one.
 
 ### Kandji (Custom Script)
@@ -190,8 +189,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/qualifire-dev/rogue-plugins/
 
 The script accepts its inputs via either env vars (`ROGUE_API_KEY`,
 `ROGUE_ACTOR_EMAIL`, `ROGUE_ACTOR_NAME`) or CLI args (`--key`, `--email`,
-`--name`). Use whichever your MDM substitutes natively. `--mode`,
-`--base-url` and `--auto-update` are optional.
+`--name`). Use whichever your MDM substitutes natively. `--mode` and
+`--base-url` are optional.
 
 ### Offline / air-gapped fleets
 
@@ -269,8 +268,8 @@ values override the process environment, and a file without the key is skipped:
 
 | Source | Written by | Carries |
 | --- | --- | --- |
-| `/etc/rogue/env` | MDM script (Step 3) | Org API key, identity, mode, auto-update pin; first candidate |
-| `${CLAUDE_PLUGIN_ROOT}/env` | Compile script (Step 1) | Org API key, enforcement mode, auto-update pin; read until Step 3 lands |
+| `/etc/rogue/env` | MDM script (Step 3) | Org API key, identity, mode; first candidate |
+| `${CLAUDE_PLUGIN_ROOT}/env` | Compile script (Step 1) | Org API key, enforcement mode, `ROGUE_AUTO_UPDATE=0` for updaters of older releases; read until Step 3 lands |
 | `~/.rogue-env` | User running `/rogue:setup` | Per-user; not used in managed deployments |
 
 ## Operations
@@ -288,9 +287,46 @@ reached yet does not keep posting with the old key.
 
 When new plugin behavior ships (e.g. new hook events, schema changes),
 recompile with `--from vX.Y.Z` to pin a specific release, then upload the
-new zip to the Claude management UI. The compiled bundle sets
-`ROGUE_AUTO_UPDATE=0` so user devices never auto-pull from GitHub — every
-update is admin-controlled.
+new zip to the Claude management UI. The updater recognises a compiled bundle
+by its own `env` file and leaves it alone, so user devices never auto-pull from
+GitHub — every update to a compiled bundle is admin-controlled. The compiled
+`env` also carries `ROGUE_AUTO_UPDATE=0`, the only signal the updater of a
+release older than the bundled-`env` check obeys. Every other install updates
+itself; there is no opt-out.
+
+### The native bridge
+
+Each user's hooks hand their events to one native binary, `rogue-hook`, when it
+is installed. It lives at one fixed path: `~/.rogue/bin/rogue-hook` on macOS and
+Linux, `%USERPROFILE%\.rogue\bin\rogue-hook.exe` on Windows.
+
+- **First install.** `install.sh` and `install.ps1` install it. On an existing
+  install, the first hook event downloads it in the background from the Rogue
+  API and checks it against the plugin's `rogue-hook.json` (version and sha256).
+  The hooks handle events themselves until it is in place, so no event waits.
+- **Updates.** After the first install, the binary updates itself from the Rogue
+  API and checks each release's signature. `rogue-hook.json` is not used again.
+- **Logs.** The first install writes `~/.rogue/hook-binary.log`; the binary's own
+  updates write `~/.rogue/auto-update.log`.
+- **Turning it off.** `ROGUE_NATIVE_BRIDGE=0` in the env file in use keeps every
+  hook on its scripts; `ROGUE_NATIVE_BRIDGE_<FAMILY>=0` (for example
+  `ROGUE_NATIVE_BRIDGE_CURSOR=0`) does it for one agent.
+- **Organizations without the binary.** The Rogue API serves the binary only to
+  organizations that have it turned on. For every other organization, the hooks
+  stay on their scripts, and the installers print no warning about it. The
+  setting controls only downloads and the binary's updates. If you turn it off
+  later, an installed binary stays at its version and still gets the events. To
+  move those machines back to the scripts, turn the native bridge off as above.
+- **Managed hooks.** Hooks installed with `--managed` never hand events to the
+  binary. On a Mac with the Rogue endpoint agent, the agent's managed Claude Code
+  hooks hand events to the user's binary when it is installed. The agent's
+  anti-tamper lets nothing but the signed `rogue-hook` run from `~/.rogue/bin`.
+  These hooks never install the binary themselves. If the system refuses to
+  start the binary, the hooks handle the event themselves. On these Macs the
+  agent writes `/etc/rogue/env` with only the key and URL, and anti-tamper keeps
+  users from removing the binary. To move one back to the scripts, set
+  `ROGUE_NATIVE_BRIDGE_CLAUDE=0` in the environment Claude Code starts with. To
+  move every Mac back, release an agent whose bundled hooks have no hand-off.
 
 ### User reassignment / device transfer
 
