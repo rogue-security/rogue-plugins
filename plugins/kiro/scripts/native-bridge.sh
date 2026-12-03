@@ -10,8 +10,10 @@
 #
 # The binary lives at one fixed path, ~/.rogue/bin/rogue-hook, and updates itself there from the
 # Rogue API. When it is installed, the script runs it and exits with its status: the binary does
-# the script's whole job. If the system refuses to start it (anti-tamper denies a binary that is not
-# Rogue's signed one), it read no input and sent nothing, so the script does the job instead.
+# the script's whole job. If the system refuses to start it, the script does the job instead. The
+# endpoint's anti-tamper refuses a binary that is not Rogue's signed one by killing it before it
+# runs, so it read no input and sent nothing. A binary killed after it read the input leaves the
+# script an empty payload, which the API rejects, so no event is sent twice.
 # When it is not installed, and the plugin ships <plugin>/rogue-hook.json (the version
 # and sha256 of the first download), the script starts native-bridge-install.sh detached and
 # carries on doing the job itself, so no event ever waits for a download.
@@ -96,11 +98,11 @@ rogue_native_handoff() {
     rogue_path_is_protected "$_rn_bin" || return 0
     shift 2
     ROGUE_PLUGIN_ROOT="$_rn_root"; export ROGUE_PLUGIN_ROOT
-    # Not exec: a failed exec ends the shell. The shell reports a refused launch as 126 or 127,
-    # which rogue-hook never exits with.
+    # Not exec: a failed exec ends the shell. A refused launch is 126 or 127 from the shell, which
+    # rogue-hook never exits with, or 137 (SIGKILL) from anti-tamper.
     _rn_status=0
     "$_rn_bin" "$@" || _rn_status=$?
-    case "$_rn_status" in 126|127) return 0 ;; esac
+    case "$_rn_status" in 126|127|137) return 0 ;; esac
     exit "$_rn_status"
   fi
   [ "$_rn_managed" = 1 ] && return 0
