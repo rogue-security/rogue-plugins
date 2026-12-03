@@ -3,7 +3,8 @@ Mock of GET /api/v1/hooks/download and the presigned download it points to, for 
 native bridge install tests. Appends "<path> key=<x-rogue-api-key>" per request to
 <dir>/requests and serves <dir>/blob as the binary, with <dir>/signature as the route's
 signature when that file exists. While <dir>/not-served exists, the route answers 404, as it does
-for an organization without the rogue-hook binary. POSTed hook events get {}.
+for an organization without the rogue-hook binary. POSTed hook events get {} and are appended
+as "<path> <body>" to <dir>/posts.
 
 Usage: python3 native_bridge_server.py <port> <dir>
 Port 0 picks a free port; once listening, the server writes the port it got to <dir>/port.
@@ -47,9 +48,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    # Hook events posted by a script bridge get the empty allow answer.
     def do_POST(self):
-        self.rfile.read(int(self.headers.get("content-length") or 0))
+        body = self.rfile.read(int(self.headers.get("content-length") or 0)).decode()
+        with open(f"{srv}/posts", "a") as f:
+            f.write(f"{self.path} {body}\n")
         self.send_response(200)
         self.send_header("Content-Length", "2")
         self.end_headers()

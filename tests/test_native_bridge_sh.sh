@@ -139,6 +139,17 @@ check "group-writable directory keeps the script" '{}' "$(hook PreToolUse '{}' R
 chmod 755 "$BIN_DIR"
 check "a protected binary runs again" "{\"native\":\"claude PreToolUse root=$PLUGIN\",\"stdin\":{}}" "$(hook PreToolUse '{}')"
 
+echo "a binary the system refuses to start: the script sends the event itself"
+cp "$BIN" "$WORK/good-bin"
+# The launch fails before the binary reads anything, as when anti-tamper denies an unsigned one.
+printf '#!/nonexistent/interpreter\n' > "$BIN"
+: > "$SRV/posts"
+check "the script answers" '{}' \
+  "$(hook PreToolUse '{"tool_name":"Bash"}' ROGUE_BASE_URL="http://127.0.0.1:$PORT" ROGUE_NATIVE_BRIDGE_RETRY=0 2>/dev/null)"
+contains "with the payload the binary never read" '"tool_name":"Bash"' "$(cat "$SRV/posts")"
+cat "$WORK/good-bin" > "$BIN"
+check "the binary runs again" "{\"native\":\"claude PreToolUse root=$PLUGIN\",\"stdin\":{}}" "$(hook PreToolUse '{}')"
+
 echo "an install root with a directory above it another user could replace: no exec, no installer"
 chmod g+w "$HOME/.rogue"
 check "group-writable ancestor keeps the script" '{}' "$(hook PreToolUse '{}' ROGUE_API_KEY='' ROGUE_NATIVE_BRIDGE_RETRY=0)"
