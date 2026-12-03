@@ -36,8 +36,11 @@ fi
 # The API already answers in Muse's native form ({} allows); Muse ignores output it cannot parse.
 RESP=$(printf '%s' "$RAW" | sed '$d')
 [ -n "$RESP" ] || RESP='{}'
+# Only a decision is a block; a context-only reply (agent instructions on SessionStart) allows.
 OUTCOME=allow
-[ "$RESP" = '{}' ] || OUTCOME=block
+if printf '%s' "$RESP" | grep -qiE '"decision"[[:space:]]*:[[:space:]]*"block"|"continue"[[:space:]]*:[[:space:]]*false|"permissionDecision"[[:space:]]*:[[:space:]]*"deny"|"behavior"[[:space:]]*:[[:space:]]*"deny"'; then
+  OUTCOME=block
+fi
 log "outcome=$OUTCOME http=$CODE rc=$RC raw=$(printf '%s' "$RESP" | tr -d '\000-\037\177' | head -c 400)"
 printf '%s\n' "$RESP"
 case "$EVENT" in

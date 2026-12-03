@@ -489,5 +489,32 @@ for payload in \
 done
 
 
+# ── Case 20: SessionStart prints the reply's additionalContext as plain text ─
+# Kiro adds a SessionStart hook's stdout to the model's context as it is, so the
+# JSON string is unescaped, with and without jq, from either place the reply puts it.
+CTX_TEXT=$(printf 'Rogue guidelines:\n- Use "registry.pelican.internal".\n- Keep C:\\temp\\new and a tab\there.')
+printf '%s\n' "$CTX_TEXT" > "$STAGE/context-expected"
+ctx_reply() { # <hso|top>
+  python3 -c 'import json,sys; t=sys.argv[2]; print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": t}} if sys.argv[1] == "hso" else {"additionalContext": t}))' "$1" "$CTX_TEXT"
+}
+for jq_mode in jq nojq; do
+  [ "$jq_mode" = nojq ] && TEST_PATH="$(make_nojq_path)"
+  for shape in hso top; do
+    restart_mock "$(ctx_reply "$shape")"
+    for trig in SessionStart:ide-SessionStart agentSpawn:cli2-agentSpawn; do
+      KEEP_HOME=1 run_bridge "${trig%%:*}" kiro_ide "$FIX/${trig#*:}.json"
+      assert_eq "$LAST_RC" "0" "$jq_mode $shape ${trig%%:*}: exit 0"
+      assert_eq "$(cmp -s "$OUT_FILE" "$STAGE/context-expected" && echo same || cat "$OUT_FILE")" "same" "$jq_mode $shape ${trig%%:*}: the context is printed as plain text"
+      assert_eq "$(cat "$ERR_FILE")" "" "$jq_mode $shape ${trig%%:*}: empty stderr"
+      assert_contains "$(cat "$LAST_HOME/kiro.log")" " event=SessionStart outcome=allow http=200 " "$jq_mode $shape ${trig%%:*}: logged as an allow"
+      rm -rf "$LAST_HOME"
+    done
+  done
+  [ "$jq_mode" = nojq ] && { rm -rf "$TEST_PATH"; TEST_PATH=""; }
+done
+restart_mock '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"x"}}'
+run_bridge PreToolUse kiro_cli "$FIX/cli3-PreToolUse-execute_bash.json"
+assert_eq "$LAST_RC:$(cat "$OUT_FILE")" "0:" "context on any other event is never printed"
+
 echo
 echo "All Kiro bridge tests passed (TEST_SH=$SH)."

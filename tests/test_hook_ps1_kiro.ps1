@@ -133,6 +133,25 @@ foreach ($ev in @('PreToolUse', 'UserPromptSubmit', 'Stop', 'PostToolUse')) {
     Assert-Eq "$($o.ExitCode):$($o.Stdout)$($o.Stderr):$($o.Outcome)" '0::allow' "$ev with an empty response: fail-open"
 }
 
+# SessionStart prints the reply's additionalContext as plain text, JSON-unescaped,
+# from either place the reply puts it; no other event ever prints it.
+$ctxText = 'Rogue guidelines:' + "`n" + '- Use "registry.pelican.internal".' + "`n" + '- Keep C:' + $BS + 'temp' + $BS + 'new and a tab' + "`t" + 'here.'
+$ctxJson = '"Rogue guidelines:' + $BS + 'n- Use ' + $BS + '"registry.pelican.internal' + $BS + '".' + $BS + 'n- Keep C:' + $BS + $BS + 'temp' + $BS + $BS + 'new and a tab' + $BS + 'there.' + $BS + 'n"'
+foreach ($reply in @(
+    ('{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":' + $ctxJson + '}}'),
+    ('{"additionalContext":' + $ctxJson + '}')
+)) {
+    $o = Resolve-KiroOutcome 'SessionStart' $reply
+    Assert-Eq "$($o.ExitCode):$($o.Stderr):$($o.Outcome):$($o.Note)" '0::allow:' 'SessionStart context: exit 0, allow, nothing on stderr'
+    Assert-Eq $o.Stdout ($ctxText + "`n") 'SessionStart context: printed as plain text'
+    $o = Resolve-KiroOutcome 'PreToolUse' $reply
+    Assert-Eq $o.Stdout '' 'context on any other event is never printed'
+}
+foreach ($reply in @('{}', '', '{"additionalContext":7}', '[1]', 'not json')) {
+    $o = Resolve-KiroOutcome 'SessionStart' $reply
+    Assert-Eq "$($o.ExitCode):$($o.Stdout)$($o.Stderr)" '0:' "SessionStart without context text ($reply): exit 0, silent"
+}
+
 # The 2.x trigger name never reaches the table (the main body canonicalises
 # first), but a caller that forgets must still fail OPEN, never closed.
 $o = Resolve-KiroOutcome 'preToolUse' $BLOCK

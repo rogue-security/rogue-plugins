@@ -17,6 +17,7 @@
 #   UserPromptSubmit block   exit 0, {"decision":"block","reason":…} on stdout
 #   Stop                     exit 0, empty stdout — ALWAYS. A block on Stop tells
 #                            Kiro to keep working, the opposite of a guardrail.
+#   SessionStart context     exit 0, the reply's additionalContext as plain text
 #   everything else          exit 0, empty stdout (findings are still persisted)
 #
 # The route already answers {} for every event that cannot block on this
@@ -245,6 +246,20 @@ block_reason() {
   printf '%s' "$_r"
 }
 
+# Kiro adds a SessionStart hook's stdout to the model's context as it is, so the
+# reply's additionalContext (in hookSpecificOutput or at the top level) goes out as
+# plain text. Without jq, the JSON string is captured and unescaped as block_reason does.
+session_context() {
+  if command -v jq >/dev/null 2>&1; then
+    printf '%s' "$RESP" | jq -r '(.hookSpecificOutput.additionalContext? | strings) // (.additionalContext? | strings) // empty' 2>/dev/null
+  else
+    _c=$(printf '%s' "$RESP" \
+      | sed -nE 's/.*"additionalContext"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)".*/\1/p' \
+      | head -n 1 | sed 's/\\"/"/g')
+    printf '%b' "$_c"
+  fi
+}
+
 relay_decision() {
   if [ "$RC" -ne 0 ] || [ "$CODE" != "200" ] || [ -z "$RESP" ]; then
     finish allow
@@ -270,6 +285,10 @@ relay_decision() {
   fi
 
   finish allow
+  if [ "$EVENT" = SessionStart ]; then
+    _ctx=$(session_context)
+    [ -z "$_ctx" ] || printf '%s\n' "$_ctx"
+  fi
   exit 0
 }
 

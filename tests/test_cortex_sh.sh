@@ -60,6 +60,11 @@ check "a CLI in a Desktop terminal stays the CLI" 'hook PreToolUse CORTEX_CODE_C
 check "Desktop surface from its shared process" 'hook PreToolUse VSCODE_ESM_ENTRYPOINT=vs/code/electron-utility/sharedProcess/sharedProcessMain >/dev/null && grep -q "cortex_code_desktop" "$H/headers.json"'
 start_mock '{}'
 check "relays an allow" '[ "$(hook UserPromptSubmit)" = "{}" ]'
+ctx='{"additionalContext":"Rogue guidelines","hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Rogue guidelines"}}'
+start_mock "$ctx"
+check "relays a context reply and logs it as an allow" '[ "$(hook SessionStart)" = "$ctx" ] && tail -n 1 "$H/.rogue/logs/cortex.log" | grep -q "event=SessionStart outcome=allow"'
+start_mock "$deny"
+check "logs a deny as a block" 'hook PreToolUse >/dev/null && tail -n 1 "$H/.rogue/logs/cortex.log" | grep -q "event=PreToolUse outcome=block"'
 start_mock '<html>proxy login</html>'
 check "fails open on a non-JSON 200" '[ "$(hook UserPromptSubmit)" = "{}" ] && grep -q "nonjson=1" "$H/.rogue/logs/cortex.log"'
 start_mock "  $deny"

@@ -12,6 +12,7 @@
 #   UserPromptSubmit block   exit 0, {"decision":"block","reason":...} on stdout
 #   Stop                     exit 0, empty stdout - ALWAYS (a block on Stop tells
 #                            Kiro to keep working)
+#   SessionStart context     exit 0, the reply's additionalContext as plain text
 #   everything else          exit 0, empty stdout
 #
 # FAIL-OPEN IS SAFETY-CRITICAL: exit 2 is a hard deny, and stdout can be injected
@@ -220,6 +221,20 @@ function Get-KiroBlockReason {
     return $reason
 }
 
+# Kiro adds a SessionStart hook's stdout to the model's context as it is, so the
+# reply's additionalContext (in hookSpecificOutput or at the top level) goes out as
+# plain text, with the trailing newlines hook.sh's command substitution drops.
+function Get-KiroSessionContext {
+    param([string]$Resp)
+    try { $obj = ConvertFrom-Json $Resp -ErrorAction Stop } catch { return '' }
+    if ($obj -isnot [System.Management.Automation.PSCustomObject]) { return '' }
+    $text = $null
+    if ($obj.hookSpecificOutput -is [System.Management.Automation.PSCustomObject]) { $text = $obj.hookSpecificOutput.additionalContext }
+    if ($text -isnot [string]) { $text = $obj.additionalContext }
+    if ($text -isnot [string]) { return '' }
+    return $text.TrimEnd("`n")
+}
+
 # The decision table, as one value: what to exit with, what to write where, and
 # what to log. Allow and every failure are the zero row. The route already
 # answers {} where a block cannot apply (Stop, UserPromptSubmit off the IDE);
@@ -227,7 +242,13 @@ function Get-KiroBlockReason {
 function Resolve-KiroOutcome {
     param([string]$Event, [string]$Resp)
     $o = @{ ExitCode = 0; Stdout = ''; Stderr = ''; Outcome = 'allow'; Note = '' }
-    if (-not $Resp -or -not (Test-KiroBlock $Resp)) { return $o }
+    if (-not $Resp -or -not (Test-KiroBlock $Resp)) {
+        if ($Event -ceq 'SessionStart' -and $Resp) {
+            $text = Get-KiroSessionContext $Resp
+            if ($text) { $o.Stdout = "$text`n" }
+        }
+        return $o
+    }
     switch -CaseSensitive ($Event) {
         'PreToolUse' {
             $o.ExitCode = 2

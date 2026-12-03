@@ -108,6 +108,11 @@ try {
     Check 'relays a native deny' { (Invoke-Hook 'PreToolUse') -eq $deny }
     Stop-Job $job; $job = Start-Mock '{}'
     Check 'relays an allow' { (Invoke-Hook 'UserPromptSubmit') -eq '{}' }
+    $log = [IO.Path]::Combine($H, '.rogue', 'logs', 'cortex.log')
+    Check 'logs a deny as a block' { (Get-Content $log | Select-String 'event=PreToolUse .*outcome=block').Count -ge 1 }
+    $ctx = '{"additionalContext":"Rogue guidelines","hookSpecificOutput":{"hookEventName":"SubagentStart","additionalContext":"Rogue guidelines"}}'
+    Stop-Job $job; $job = Start-Mock $ctx
+    Check 'relays a context reply and logs it as an allow' { (Invoke-Hook 'SubagentStart') -eq $ctx -and (Get-Content $log)[-1] -match 'event=SubagentStart .*outcome=allow' }
     $env:ROGUE_ACTOR_EMAIL = 'resolved@example.test'; $env:ROGUE_ACTOR_NAME = 'Resolved Actor'
     [IO.File]::AppendAllText((Join-Path $H '.rogue-env'), "ROGUE_ACTOR_EMAIL=''`nROGUE_ACTOR_NAME=''`n")
     $cursorLog = [IO.Path]::Combine($H, '.rogue', 'logs', 'cursor.log')

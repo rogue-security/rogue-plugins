@@ -80,6 +80,11 @@ check "relays a native deny" '[ "$(hook PreToolUse)" = "$deny" ]'
 check "sends the event header" 'grep -q "PreToolUse" "$H/headers.json"'
 start_mock '{}'
 check "relays an allow" '[ "$(hook UserPromptSubmit)" = "{}" ]'
+ctx='{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Rogue guidelines"}}'
+start_mock "$ctx"
+check "relays a context reply and logs it as an allow" '[ "$(hook SessionStart)" = "$ctx" ] && tail -n 1 "$H/.rogue/logs/muse.log" | grep -q "event=SessionStart outcome=allow"'
+start_mock "$deny"
+check "logs a deny as a block" 'hook PreToolUse >/dev/null && tail -n 1 "$H/.rogue/logs/muse.log" | grep -q "event=PreToolUse outcome=block"'
 start_mock "$deny" 500
 check "fails open on a server error" '[ "$(hook PreToolUse)" = "{}" ]'
 kill "$MOCK_PID" 2>/dev/null; wait "$MOCK_PID" 2>/dev/null; MOCK_PID=""
