@@ -35,6 +35,7 @@
 #   --muse                 install only for Muse Code
 #   --cortex               install only for Snowflake Cortex Code (CLI and Desktop)
 #   --kiro                 install only for Kiro (IDE, CLI on both engines, Crew)
+#   --grok-build           install only for the Grok CLI (Grok Build TUI, `grok`)
 #                          (no agent flag = auto-detect and install for every agent found)
 #   --api-key=KEY          same as ROGUE_API_KEY
 #   --actor-email=EMAIL    same as ROGUE_ACTOR_EMAIL
@@ -46,6 +47,8 @@
 #   --managed              as root (MDM): put the Claude Code hooks in its managed
 #                          settings for every user instead of a per-user plugin, so they
 #                          also run under --bare and disableAllHooks. macOS and Linux.
+#                          With --grok-build, the Grok CLI hooks go into
+#                          /etc/grok/managed_config.toml instead (with --claude too, both).
 #   -h | --help            print this and exit
 #
 # Note: a key on the command line is visible in `ps` and shell history. For
@@ -635,6 +638,7 @@ status_agent_ctx() { # sets SC_FAMILY / SC_AGENT from $agents
     cortex)  SC_FAMILY="cortex"; SC_AGENT="cortex_code_desktop"
              cortex_cli_installed && SC_AGENT="cortex_code_cli" ;;
     kiro)    SC_FAMILY="kiro";    SC_AGENT="kiro_cli" ;;
+    grok_build) SC_FAMILY="grok_build"; SC_AGENT="grok_build_cli" ;;
     *)       SC_FAMILY="claude";  SC_AGENT="claude_code" ;;
   esac
 }
@@ -1070,6 +1074,26 @@ install_cortex() {
   [ "$rc" = 0 ] || { warn "Cortex Code hook installation failed."; return 1; }
 }
 
+# install_grok_build [--managed]: the Grok CLI bridge installs itself from its release asset.
+install_grok_build() {
+  local tmp asset url
+  tmp="$(mktemp -d)" || return 1
+  asset="rogue-plugin-grok-build.tar.gz"
+  if [ -n "${ROGUE_PLUGIN_VERSION:-}" ]; then
+    url="https://github.com/${ROGUE_PLUGIN_REPO}/releases/download/${ROGUE_PLUGIN_VERSION}/${asset}"
+  else
+    url="https://github.com/${ROGUE_PLUGIN_REPO}/releases/latest/download/${asset}"
+  fi
+  if ! curl -fsSL --max-time 60 -o "$tmp/plugin.tar.gz" "$url"; then
+    rm -rf "$tmp"; warn "Grok CLI plugin download failed. Hooks were not installed."; return 1
+  fi
+  tar -xzf "$tmp/plugin.tar.gz" -C "$tmp" && bash "$tmp/rogue-plugin-grok-build/scripts/install.sh" "$@"
+  local rc=$?
+  rm -rf "$tmp"
+  [ "$rc" = 0 ] || { warn "Grok CLI hook installation failed."; return 1; }
+}
+
+
 # ── CLI flags ─────────────────────────────────────────────────────────────────
 # Accepts `--flag=value` and `--flag value`. Sets the same globals the env knobs
 # do, so the rest of the script is flag-agnostic. CLI flags override env vars.
@@ -1155,7 +1179,7 @@ install_claude_managed() {
   note "Run ${C_DIM}/status${C_RESET} in Claude Code: Setting sources should list Enterprise managed settings (drop-ins)."
 }
 
-usage() { sed -n '2,52p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,55p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; }
 
 parse_args() {
   while [ "$#" -gt 0 ]; do
@@ -1178,6 +1202,7 @@ parse_args() {
       --muse)            WANT="$WANT muse" ;;
       --cortex)          WANT="$WANT cortex" ;;
       --kiro)            WANT="$WANT kiro" ;;
+      --grok-build)      WANT="$WANT grok_build" ;;
       --non-interactive) NON_INTERACTIVE=1 ;;
       --no-statusline)   ROGUE_NO_STATUSLINE=1 ;;
       --managed)         MANAGED=1 ;;
@@ -1205,6 +1230,18 @@ cortex_cli_installed() {
   done
   return 1
 }
+# Other tools ship a `grok` (and use ~/.grok), so a `grok` on PATH counts only when it
+# resolves into a .grok folder, where the Grok CLI installer puts it.
+grok_build_detected() {
+  local bin target g="${GROK_HOME:-$HOME/.grok}"
+  # Grok Build desktop leaves a ~/.grok without the CLI.
+  { [ -e "$g/bin/grok" ] || [ -f "$g/config.toml" ] || [ -f "$g/auth.json" ]; } && return 0
+  bin="$(command -v grok 2>/dev/null)" || return 1
+  target="$(readlink "$bin" 2>/dev/null || echo "$bin")"
+  case "$target" in /*) ;; *) target="$(dirname "$bin")/$target" ;; esac
+  case "$target" in */.grok/*) return 0 ;; esac
+  return 1
+}
 cortex_detected() { [ -d "/Applications/Cortex Code.app" ] || [ -d "${CORTEX_HOME:-${SNOWFLAKE_HOME:-$HOME/.snowflake}/cortex}" ] || cortex_cli_installed; }
 
 # ── Dispatch: detect installed agents, install for each ───────────────────────
@@ -1212,7 +1249,8 @@ main() {
   parse_args "$@"
 
   if [ "$MANAGED" = 1 ]; then
-    install_claude_managed
+    case "$WANT" in *grok_build*) install_grok_build --managed || die "Grok CLI managed hooks were not installed." ;; esac
+    case "$WANT" in ""|*claude*) install_claude_managed ;; esac
     return
   fi
 
@@ -1232,6 +1270,7 @@ main() {
           { have_cmd agy || [ -d "$HOME/.gemini/antigravity" ] || [ -d "$HOME/.gemini/antigravity-ide" ] || [ -d "$HOME/.gemini/antigravity-cli" ]; } \
             || die "--antigravity requested but no Antigravity install was detected (looked for: agy CLI, ~/.gemini/antigravity*). Install Google Antigravity first." ;;
         muse) have_cmd muse || die "Muse Code is not on PATH." ;;
+        grok_build) grok_build_detected || die "--grok-build requested but no Grok CLI install was detected (looked for: \$GROK_HOME or ~/.grok, grok on PATH). Install the Grok CLI first." ;;
         cortex) cortex_detected || die "--cortex requested but no Cortex Code install was detected (looked for: Cortex Code.app, ~/.snowflake/cortex). Start Cortex Code once, then retry." ;;
         kiro)
           kiro_detected || die "--kiro requested but no Kiro install was detected (looked for: kiro-cli, /Applications/Kiro.app, ~/.kiro). Install Kiro (https://kiro.dev) first." ;;
@@ -1252,13 +1291,14 @@ main() {
     kiro_detected && agents="$agents kiro"
     have_cmd muse && agents="$agents muse"
     cortex_detected && agents="$agents cortex"
-    [ -n "$agents" ] || die "No supported coding agent found (looked for: claude, codex, cursor, gemini, copilot, antigravity, kiro, muse, cortex code). Install Claude Code (https://claude.com/code), OpenAI Codex, Cursor (https://cursor.com), Gemini CLI (https://geminicli.com), GitHub Copilot CLI (https://github.com/github/copilot-cli), Google Antigravity, or Kiro (https://kiro.dev) first."
+    grok_build_detected && agents="$agents grok_build"
+    [ -n "$agents" ] || die "No supported coding agent found (looked for: claude, codex, cursor, gemini, copilot, antigravity, kiro, muse, cortex code, grok cli). Install Claude Code (https://claude.com/code), OpenAI Codex, Cursor (https://cursor.com), Gemini CLI (https://geminicli.com), GitHub Copilot CLI (https://github.com/github/copilot-cli), Google Antigravity, or Kiro (https://kiro.dev) first."
   fi
 
   # Credentials once — every plugin reads the machine env file, else the shared ~/.rogue-env.
   configure_credentials
 
-  local muse_failed=0 cortex_failed=0
+  local muse_failed=0 cortex_failed=0 grok_build_failed=0
   for a in $agents; do
     case "$a" in
       claude)      install_claude ;;
@@ -1271,6 +1311,7 @@ main() {
       muse)        install_muse || muse_failed=1 ;;
       # Auto-detected, a failed Cortex install only warns; an explicit --cortex fails the run.
       cortex)      install_cortex || { [ -n "$WANT" ] && cortex_failed=1; } ;;
+      grok_build)  install_grok_build || { [ -n "$WANT" ] && grok_build_failed=1; } ;;
     esac
   done
 
@@ -1281,6 +1322,10 @@ main() {
   fi
   if [ "$cortex_failed" = 1 ]; then
     warn "Cortex Code hooks were not installed. Other selected agents were processed; fix the Cortex Code error and retry --cortex."
+    return 1
+  fi
+  if [ "$grok_build_failed" = 1 ]; then
+    warn "Grok CLI hooks were not installed. Other selected agents were processed; fix the Grok CLI error and retry --grok-build."
     return 1
   fi
   ok "Done. ${C_TEAL}Rogue Security${C_RESET} 🟢 (${agents# })"
