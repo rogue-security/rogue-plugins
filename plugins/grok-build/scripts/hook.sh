@@ -5,19 +5,20 @@
 # failure prints {}: a Rogue outage never blocks a session.
 PLUGIN_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 EVENT="${1:-unknown}"
-# A Rogue-owned /etc/grok/managed_config.toml (install.sh --managed) reports every event on this machine.
-if [ "${ROGUE_HOOK_SOURCE:-}" != managed ] && head -n 1 /etc/grok/managed_config.toml 2>/dev/null | grep -q '^# Managed by Rogue Security'; then echo '{}'; exit 0; fi
+# Rogue's managed hooks in /etc/grok/managed_config.toml (install.sh --managed, or merged by hand) report every event.
+if [ "${ROGUE_HOOK_SOURCE:-}" != managed ] && grep -Eq '^# Managed by Rogue Security|^[^#]*(grok-bridge|rogue-hook grok_build|ROGUE_HOOK_SOURCE=managed)' /etc/grok/managed_config.toml 2>/dev/null; then echo '{}'; exit 0; fi
 INPUT="$(cat)"
 # Grok also fires Stop at session shutdown (reason shutdown or channel_closed); only a turn end is evaluated,
 # and a Stop with no reason counts as one, as rogue-hook and the server read it.
 if [ "$EVENT" = Stop ] && printf '%s' "$INPUT" | grep -Eq '"reason"[[:space:]]*:' && ! printf '%s' "$INPUT" | grep -Eq '"reason"[[:space:]]*:[[:space:]]*"end_turn"'; then echo '{}'; exit 0; fi
 
-# Managed hooks read only the root-owned files, so a user's ~/.rogue-env cannot redirect them.
-_user_env="$HOME/.rogue-env"; _need_root=0
+# Managed hooks read only the root-owned /etc/rogue/env, so neither a user's ~/.rogue-env nor a key
+# left in the bridge folder can redirect them, and removing /etc/rogue/env revokes their key.
+_user_env="$HOME/.rogue-env"; _bridge_env="$PLUGIN_ROOT/env"; _need_root=0
 # Nor can an exported ROGUE_BASE_URL or ROGUE_API_KEY: only the root-owned file sets them.
-[ "${ROGUE_HOOK_SOURCE:-}" = managed ] && { _user_env=""; _need_root=1; unset ROGUE_BASE_URL ROGUE_API_KEY; }
+[ "${ROGUE_HOOK_SOURCE:-}" = managed ] && { _user_env=""; _bridge_env=""; _need_root=1; unset ROGUE_BASE_URL ROGUE_API_KEY; }
 . "$PLUGIN_ROOT/scripts/env-file.sh"
-for file in /etc/rogue/env "$PLUGIN_ROOT/env" ${_user_env:+"$_user_env"}; do
+for file in /etc/rogue/env ${_bridge_env:+"$_bridge_env"} ${_user_env:+"$_user_env"}; do
   if rogue_env_is_trusted "$file" "$_need_root" && grep -Eq "^[[:space:]]*(export[[:space:]]+)?ROGUE_API_KEY=[\"']?[^\"'[:space:]]" "$file"; then
     # A file sh cannot parse would end the hook with status 2, which Grok reads as a deny.
     ( . "$file" ) >/dev/null 2>&1 && . "$file"; break

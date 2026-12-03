@@ -125,6 +125,12 @@ check "managed uninstall removes its file and bridge" 'mrun --uninstall && [ ! -
 printf '[hooks]\n# admin owned\n' > "$SYS/managed_config.toml"; cp "$SYS/managed_config.toml" "$P/foreign"
 check "a foreign managed_config.toml is left unchanged and the snippet printed" '! mrun && cmp -s "$P/foreign" "$SYS/managed_config.toml" && grep -q "Merge these hooks" "$H/err" && grep -q "\[\[hooks.PreToolUse\]\]" "$H/err" && [ -r "$P/bridge/scripts/hook.sh" ]'
 check "managed uninstall keeps a foreign file" 'mrun --uninstall; cmp -s "$P/foreign" "$SYS/managed_config.toml"'
+merged='[[hooks.PreToolUse.hooks]]\ncommand = "/usr/bin/env ROGUE_HOOK_SOURCE=managed /bin/sh /x/scripts/hook.sh PreToolUse"\n'
+printf "$merged" | sed 's/^/# /' >> "$SYS/managed_config.toml"
+check "a commented-out merged hook does not stand the per-user bridge down" 'n=$(lines) && echo "{}" | sh "$H/.grok/rogue-security/scripts/hook.sh" PreToolUse >/dev/null && [ "$(lines)" -gt "$n" ]'
+printf "$merged" >> "$SYS/managed_config.toml"
+check "hooks merged into a foreign managed file stand the per-user bridge down" 'n=$(lines) && [ "$(echo "{}" | sh "$H/.grok/rogue-security/scripts/hook.sh" PreToolUse)" = "{}" ] && [ "$(lines)" = "$n" ]'
+cp "$P/foreign" "$SYS/managed_config.toml"
 # As root this would install the real managed bridge, so it runs only for other users.
 check "--managed needs root" '[ "$(id -u)" = 0 ] || { ! bash "$INSTALL" --managed >/dev/null 2>"$H/err" && grep -q "must run as root" "$H/err"; }'
 
