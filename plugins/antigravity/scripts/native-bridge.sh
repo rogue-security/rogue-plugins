@@ -80,6 +80,9 @@ rogue_native_handoff() {
   fi
   rogue_nearest_dir_is_protected "${_rn_bin%/*}" || return 0
   if [ -f "$_rn_bin" ] && [ -x "$_rn_bin" ]; then
+    # Installers never make a link here, nobody checks the directory of its target, and the
+    # endpoint's anti-tamper does not protect a home that has one.
+    [ -L "$_rn_bin" ] && return 0
     rogue_path_is_protected "$_rn_bin" || return 0
     shift 2
     ROGUE_PLUGIN_ROOT="$_rn_root"; export ROGUE_PLUGIN_ROOT

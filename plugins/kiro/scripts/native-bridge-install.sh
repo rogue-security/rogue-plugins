@@ -119,6 +119,8 @@ SIG="$(field signature)"
 STAGE="$HOME/.rogue/updates"
 mkdir -p "$STAGE" "$DIR" 2>/dev/null || give_up "cannot create $DIR"
 rogue_nearest_dir_is_protected "$DEST" || give_up "$DIR is not protected from other users"
+# The probe below runs the staged file, so no other user may swap it after the hash check.
+rogue_dir_chain_is_protected "$STAGE" || give_up "$STAGE is not protected from other users"
 TMP="$STAGE/rogue-hook.first.$$"
 trap 'rm -f "$TMP" "$TMP.sig" "$TMP.version"' EXIT
 curl -fsS --max-time 120 -o "$TMP" "$URL" 2>/dev/null || give_up "download failed"
