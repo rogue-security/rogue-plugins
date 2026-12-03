@@ -319,9 +319,10 @@ Linux, `%USERPROFILE%\.rogue\bin\rogue-hook.exe` on Windows.
   move those machines back to the scripts, turn the native bridge off as above.
 - **Managed hooks.** Hooks installed with `--managed` never hand events to the
   binary. On a Mac with the Rogue endpoint agent, the agent's managed Claude Code
-  hooks hand events to the user's binary when it is installed. The agent's
-  anti-tamper lets nothing but the signed `rogue-hook` run from `~/.rogue/bin`.
-  These hooks never install the binary themselves. If the system refuses to
+  hooks hand events to the user's binary when it is installed, but only while
+  the agent's anti-tamper is on and protects that user's home. There, nothing
+  but the signed `rogue-hook` runs from `~/.rogue/bin`. Anywhere else, the hooks
+  handle events themselves. These hooks never install the binary themselves. If the system refuses to
   start the binary, the hooks handle the event themselves. On these Macs the
   agent writes `/etc/rogue/env` with only the key and URL, and anti-tamper keeps
   users from removing the binary. To move one back to the scripts, set
