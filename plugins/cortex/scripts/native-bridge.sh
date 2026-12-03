@@ -20,9 +20,11 @@
 # could replace all mean: stay on the script. The last never starts the installer.
 #
 # Managed hooks (ROGUE_HOOK_SOURCE=managed) hand off only from the Rogue endpoint's bridge, the
-# claude-bridge inside its app bundle: there the endpoint's anti-tamper lets nothing but the signed
-# rogue-hook run from ~/.rogue/bin. They take that directory from the account's home, never from
-# $HOME or ROGUE_NATIVE_BRIDGE_DIR, which the user sets, and never start the installer.
+# claude-bridge inside its app bundle, and only for a home its anti-tamper protects: there nothing
+# but the signed rogue-hook runs from ~/.rogue/bin. The endpoint's extension lists those homes in
+# a root-owned file while it enforces and rewrites it every 30 seconds. Managed hooks take the
+# directory from the account's home, never from $HOME or ROGUE_NATIVE_BRIDGE_DIR, which the user
+# sets, and never start the installer.
 #   ROGUE_NATIVE_BRIDGE=0           every family stays on its script bridge
 #   ROGUE_NATIVE_BRIDGE_<FAMILY>=0  one family does (CLAUDE, CODEX, CURSOR, COPILOT, ANTIGRAVITY,
 #                                   KIRO, MUSE, CORTEX, GEMINI)
@@ -79,6 +81,14 @@ rogue_native_handoff() {
     . "$_rn_root/scripts/env-file.sh"
   fi
   rogue_nearest_dir_is_protected "${_rn_bin%/*}" || return 0
+  if [ "$_rn_managed" = 1 ]; then
+    _rn_list="/Library/Application Support/RogueManagedState/protected-hook-homes"
+    rogue_dir_chain_is_protected "${_rn_list%/*}" || return 0
+    rogue_path_is_protected "$_rn_list" 1 || return 0
+    # A list the extension stopped rewriting (it stopped enforcing, or stopped) counts for nothing.
+    [ -n "$(find "$_rn_list" -mmin -2 2>/dev/null)" ] || return 0
+    grep -Fqx -- "$_rn_home" "$_rn_list" 2>/dev/null || return 0
+  fi
   if [ -f "$_rn_bin" ] && [ -x "$_rn_bin" ]; then
     # Installers never make a link here, nobody checks the directory of its target, and the
     # endpoint's anti-tamper does not protect a home that has one.
