@@ -46,6 +46,12 @@ function Test-Binary {
     for ($i = 0; $i -lt 3; $i++) { if ($a[$i] -gt $b[$i]) { return $true }; if ($a[$i] -lt $b[$i]) { return $false } }
     return $true
 }
+# A user can plant a binary in ProgramData before the first managed install, so administrators run only one they own.
+function Test-AdminOwned {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    return (Get-Acl -LiteralPath $Path).GetOwner([Security.Principal.SecurityIdentifier]).Value -in 'S-1-5-32-544', 'S-1-5-18'
+}
 function Get-ManagedConfig {
     foreach ($name in 'opencode.json', 'opencode.jsonc') {
         $f = Join-Path $ManagedDir $name
@@ -118,6 +124,7 @@ if ($Status) {
     } elseif (-not ((Test-Path -LiteralPath $UserPlugin) -and (Select-String -LiteralPath $UserPlugin -Pattern '^const ID = "rogue-security"$' -Quiet))) {
         throw "Missing or modified $UserPlugin"
     }
+    if ($Managed -and -not (Test-AdminOwned $Bin)) { throw "$Bin is missing or not owned by administrators." }
     if (-not (Test-Binary $Bin)) { throw "$Bin is missing or older than rogue-hook $Pin." }
     Write-Output "OpenCode protection installed ($(if ($Managed) { 'managed' } else { 'per user' }), rogue-hook $(Get-BinVersion $Bin)). Start a new OpenCode session."
     exit 0
@@ -132,6 +139,13 @@ if ($Managed) {
 }
 
 New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
+if ($Managed) {
+    # Users can create folders in ProgramData; one made before this install must not stay theirs.
+    # Only the folder itself: a file a user planted inside keeps its owner, so Test-AdminOwned still refuses it.
+    & icacls $ConfigDir /setowner '*S-1-5-32-544' | Out-Null
+    & icacls $ConfigDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Cannot restrict $ConfigDir to administrators" }
+}
 # One installer at a time, so a concurrent run cannot lose the bridge's env file.
 $Lock = Join-Path $ConfigDir '.rogue-security.lock'
 New-Item -ItemType Directory -Path $Lock -ErrorAction Stop | Out-Null
@@ -173,7 +187,7 @@ try {
         if ($code -notmatch '(?m)^const ID = "rogue.managed"$') { throw 'Cannot mark the plugin as the managed copy' }
         [IO.File]::WriteAllText([IO.Path]::Combine($New, 'plugin', 'index.js'), $code, $Utf8)
         # The managed binary is updated only here, from the pin, and never from a user's home.
-        if (Test-Binary $Bin) { Copy-Item -LiteralPath $Bin -Destination (Join-Path $New 'bin') }
+        if ((Test-AdminOwned $Bin) -and (Test-Binary $Bin)) { Copy-Item -LiteralPath $Bin -Destination (Join-Path $New 'bin') }
         else {
             $env:ROGUE_NATIVE_BRIDGE_DIR = Join-Path $New 'bin'
             & powershell -NoProfile -ExecutionPolicy Bypass -File $installer -Root $New

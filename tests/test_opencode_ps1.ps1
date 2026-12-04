@@ -81,7 +81,9 @@ try {
         $M = $env:OPENCODE_TEST_MANAGED_CONFIG_DIR
         New-Item -ItemType Directory -Force -Path $M | Out-Null
         # The managed copy reuses a current binary already in place instead of downloading one.
-        New-FakeBin ([IO.Path]::Combine($M, 'rogue-security', 'bin', 'rogue-hook.exe'))
+        $managedBin = [IO.Path]::Combine($M, 'rogue-security', 'bin', 'rogue-hook.exe')
+        New-FakeBin $managedBin
+        & icacls $managedBin /setowner '*S-1-5-32-544' | Out-Null
         $jsonc = Join-Path $M 'opencode.jsonc'
         $original = "{`n  // admin settings`n  `"model`": `"x`",`n  `"plugin`": [`"other`"]`n}`n"
         [IO.File]::WriteAllText($jsonc, $original)
@@ -89,6 +91,7 @@ try {
         Check 'managed install merges into opencode.jsonc and removes the per-user copy' { (Run @('-Managed')) -and (Read-Text $jsonc).Contains('"./rogue-security/plugin", "other"') -and -not (Test-Path -LiteralPath $Plugin) }
         Check 'managed copy: rogue.managed id and its own binary' { (Read-Text ([IO.Path]::Combine($M, 'rogue-security', 'plugin', 'index.js'))).Contains('const ID = "rogue.managed"') -and (Test-Path -LiteralPath ([IO.Path]::Combine($M, 'rogue-security', 'bin', 'rogue-hook.exe'))) }
         Check 'managed status passes' { Run @('-Managed', '-Status') }
+        Check 'the managed folder is owned by administrators' { (Get-Acl -LiteralPath $M).GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544' }
         Check 'per-user install stands down under the managed copy' { (Run @()) -and -not (Test-Path -LiteralPath $Plugin) }
         Check 'managed uninstall restores the admin file' { (Run @('-Managed', '-Uninstall')) -and (Read-Text $jsonc) -ceq $original -and -not (Test-Path -LiteralPath (Join-Path $M 'rogue-security')) }
     } else {
