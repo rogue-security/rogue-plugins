@@ -22,10 +22,9 @@
 # could replace all mean: stay on the script. The last never starts the installer.
 #
 # Managed hooks (ROGUE_HOOK_SOURCE=managed) hand off only from the Rogue endpoint's bridge, the
-# claude-bridge inside its app bundle, and only for a home its anti-tamper protects: there nothing
-# but the signed rogue-hook runs from ~/.rogue/bin. The endpoint's extension lists those homes in
-# a root-owned file while it enforces and rewrites it every 30 seconds. Before each hand-off the
-# hooks also check that it enforces right now: it refuses their write to a probe file. Managed hooks take the
+# claude-bridge inside its app bundle. They start the binary through the bundle's rogue-endpointd,
+# which has macOS check at launch that Rogue signed it: macOS kills any other binary before it
+# runs. Before macOS 14.4, which has no such check, they keep the script. Managed hooks take the
 # directory from the account's home, never from $HOME or ROGUE_NATIVE_BRIDGE_DIR, which the user
 # sets, and never start the installer.
 #   ROGUE_NATIVE_BRIDGE=0           every family stays on its script bridge
@@ -85,37 +84,25 @@ rogue_native_handoff() {
   fi
   rogue_nearest_dir_is_protected "${_rn_bin%/*}" || return 0
   if [ "$_rn_managed" = 1 ]; then
-    _rn_list="/Library/Application Support/RogueManagedState/protected-hook-homes"
-    rogue_dir_chain_is_protected "${_rn_list%/*}" || return 0
-    rogue_path_is_protected "$_rn_list" 1 || return 0
-    # The extension never sets a flag here; one (uchg) would keep a list it can no longer replace.
-    [ "$(stat -f %f "$_rn_list" 2>/dev/null)" = 0 ] || return 0
-    # A list the extension stopped rewriting (it stopped enforcing, or stopped) counts for nothing.
-    [ -n "$(find "$_rn_list" -mmin -2 2>/dev/null)" ] || return 0
-    grep -Fqx -- "$_rn_home" "$_rn_list" 2>/dev/null || return 0
+    # In the same bundle as this script, so no less trusted than it.
+    _rn_launcher="${_rn_root%/Resources/claude-bridge}/MacOS/rogue-endpointd"
+    [ -f "$_rn_launcher" ] && [ -x "$_rn_launcher" ] || return 0
   fi
   if [ -f "$_rn_bin" ] && [ -x "$_rn_bin" ]; then
     # Installers never make a link here, nobody checks the directory of its target, and the
     # endpoint's anti-tamper does not protect a home that has one.
     [ -L "$_rn_bin" ] && return 0
     rogue_path_is_protected "$_rn_bin" || return 0
-    # Anti-tamper refuses every write to this root-owned, world-writable probe while it runs and
-    # enforces. A write that goes through, or fails for another reason, means nothing checks the
-    # binary at launch now, whatever the list says. Owner, mode and flags rule out other refusals.
-    if [ "$_rn_managed" = 1 ]; then
-      _rn_probe="/Library/Application Support/RogueManagedState/enforcement-probe"
-      [ -f "$_rn_probe" ] && [ ! -L "$_rn_probe" ] || return 0
-      [ "$(stat -f '%u %Lp %f' "$_rn_probe" 2>/dev/null)" = "0 666 0" ] || return 0
-      _rn_err=$( { : >> "$_rn_probe"; } 2>&1 ) && return 0
-      # EPERM in every /bin/sh that macOS offers (bash, dash, zsh).
-      case "$_rn_err" in *[Oo]"peration not permitted"*) ;; *) return 0 ;; esac
-    fi
     shift 2
     ROGUE_PLUGIN_ROOT="$_rn_root"; export ROGUE_PLUGIN_ROOT
-    # Not exec: a failed exec ends the shell. A refused launch is 126 or 127 from the shell, which
-    # rogue-hook never exits with, or 137 (SIGKILL) from anti-tamper.
+    # Not exec: a failed exec ends the shell. A refused launch is 126 or 127 from the shell or the
+    # launcher, which rogue-hook never exits with, or 137 (SIGKILL) from anti-tamper or macOS.
     _rn_status=0
-    "$_rn_bin" "$@" || _rn_status=$?
+    if [ "$_rn_managed" = 1 ]; then
+      "$_rn_launcher" run-hook "$_rn_bin" "$@" || _rn_status=$?
+    else
+      "$_rn_bin" "$@" || _rn_status=$?
+    fi
     case "$_rn_status" in 126|127|137) return 0 ;; esac
     exit "$_rn_status"
   fi
