@@ -36,6 +36,7 @@
 #   --cortex               install only for Snowflake Cortex Code (CLI and Desktop)
 #   --kiro                 install only for Kiro (IDE, CLI on both engines, Crew)
 #   --grok-build           install only for the Grok CLI (Grok Build TUI, `grok`)
+#   --opencode             install only for OpenCode (`opencode` and `opencode2`)
 #                          (no agent flag = auto-detect and install for every agent found)
 #   --api-key=KEY          same as ROGUE_API_KEY
 #   --actor-email=EMAIL    same as ROGUE_ACTOR_EMAIL
@@ -49,6 +50,7 @@
 #                          also run under --bare and disableAllHooks. macOS and Linux.
 #                          With --grok-build, the Grok CLI hooks go into
 #                          /etc/grok/managed_config.toml instead (with --claude too, both).
+#                          With --opencode, the OpenCode plugin goes into its managed config.
 #   -h | --help            print this and exit
 #
 # Note: a key on the command line is visible in `ps` and shell history. For
@@ -639,6 +641,7 @@ status_agent_ctx() { # sets SC_FAMILY / SC_AGENT from $agents
              cortex_cli_installed && SC_AGENT="cortex_code_cli" ;;
     kiro)    SC_FAMILY="kiro";    SC_AGENT="kiro_cli" ;;
     grok_build) SC_FAMILY="grok_build"; SC_AGENT="grok_build_cli" ;;
+    opencode) SC_FAMILY="opencode"; SC_AGENT="opencode" ;;
     *)       SC_FAMILY="claude";  SC_AGENT="claude_code" ;;
   esac
 }
@@ -1093,6 +1096,25 @@ install_grok_build() {
   [ "$rc" = 0 ] || { warn "Grok CLI hook installation failed."; return 1; }
 }
 
+# install_opencode [--managed]: the OpenCode plugin installs itself from its release asset.
+install_opencode() {
+  local tmp asset url
+  tmp="$(mktemp -d)" || return 1
+  asset="rogue-plugin-opencode.tar.gz"
+  if [ -n "${ROGUE_PLUGIN_VERSION:-}" ]; then
+    url="https://github.com/${ROGUE_PLUGIN_REPO}/releases/download/${ROGUE_PLUGIN_VERSION}/${asset}"
+  else
+    url="https://github.com/${ROGUE_PLUGIN_REPO}/releases/latest/download/${asset}"
+  fi
+  if ! curl -fsSL --max-time 60 -o "$tmp/plugin.tar.gz" "$url"; then
+    rm -rf "$tmp"; warn "OpenCode plugin download failed. Hooks were not installed."; return 1
+  fi
+  tar -xzf "$tmp/plugin.tar.gz" -C "$tmp" && bash "$tmp/rogue-plugin-opencode/scripts/install.sh" "$@"
+  local rc=$?
+  rm -rf "$tmp"
+  [ "$rc" = 0 ] || { warn "OpenCode hook installation failed."; return 1; }
+}
+
 
 # ── CLI flags ─────────────────────────────────────────────────────────────────
 # Accepts `--flag=value` and `--flag value`. Sets the same globals the env knobs
@@ -1179,7 +1201,7 @@ install_claude_managed() {
   note "Run ${C_DIM}/status${C_RESET} in Claude Code: Setting sources should list Enterprise managed settings (drop-ins)."
 }
 
-usage() { sed -n '2,55p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,57p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; }
 
 parse_args() {
   while [ "$#" -gt 0 ]; do
@@ -1203,6 +1225,7 @@ parse_args() {
       --cortex)          WANT="$WANT cortex" ;;
       --kiro)            WANT="$WANT kiro" ;;
       --grok-build)      WANT="$WANT grok_build" ;;
+      --opencode)        WANT="$WANT opencode" ;;
       --non-interactive) NON_INTERACTIVE=1 ;;
       --no-statusline)   ROGUE_NO_STATUSLINE=1 ;;
       --managed)         MANAGED=1 ;;
@@ -1242,6 +1265,11 @@ grok_build_detected() {
   case "$target" in */.grok/*) return 0 ;; esac
   return 1
 }
+# V1 ships `opencode`, V2 `opencode2`; the curl installer puts them in ~/.opencode/bin, and the config folder marks a desktop-only install.
+opencode_detected() {
+  have_cmd opencode || have_cmd opencode2 || [ -x "$HOME/.opencode/bin/opencode" ] || [ -x "$HOME/.opencode/bin/opencode2" ] \
+    || [ -d "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" ]
+}
 cortex_detected() { [ -d "/Applications/Cortex Code.app" ] || [ -d "${CORTEX_HOME:-${SNOWFLAKE_HOME:-$HOME/.snowflake}/cortex}" ] || cortex_cli_installed; }
 
 # ── Dispatch: detect installed agents, install for each ───────────────────────
@@ -1250,6 +1278,7 @@ main() {
 
   if [ "$MANAGED" = 1 ]; then
     case "$WANT" in *grok_build*) install_grok_build --managed || die "Grok CLI managed hooks were not installed." ;; esac
+    case "$WANT" in *opencode*) install_opencode --managed || die "OpenCode managed hooks were not installed." ;; esac
     case "$WANT" in ""|*claude*) install_claude_managed ;; esac
     return
   fi
@@ -1271,6 +1300,7 @@ main() {
             || die "--antigravity requested but no Antigravity install was detected (looked for: agy CLI, ~/.gemini/antigravity*). Install Google Antigravity first." ;;
         muse) have_cmd muse || die "Muse Code is not on PATH." ;;
         grok_build) grok_build_detected || die "--grok-build requested but no Grok CLI install was detected (looked for: \$GROK_HOME or ~/.grok, grok on PATH). Install the Grok CLI first." ;;
+        opencode) opencode_detected || die "--opencode requested but no OpenCode install was detected (looked for: opencode or opencode2 on PATH, ~/.opencode/bin, ~/.config/opencode). Install OpenCode (https://opencode.ai) first." ;;
         cortex) cortex_detected || die "--cortex requested but no Cortex Code install was detected (looked for: Cortex Code.app, ~/.snowflake/cortex). Start Cortex Code once, then retry." ;;
         kiro)
           kiro_detected || die "--kiro requested but no Kiro install was detected (looked for: kiro-cli, /Applications/Kiro.app, ~/.kiro). Install Kiro (https://kiro.dev) first." ;;
@@ -1292,13 +1322,14 @@ main() {
     have_cmd muse && agents="$agents muse"
     cortex_detected && agents="$agents cortex"
     grok_build_detected && agents="$agents grok_build"
-    [ -n "$agents" ] || die "No supported coding agent found (looked for: claude, codex, cursor, gemini, copilot, antigravity, kiro, muse, cortex code, grok cli). Install Claude Code (https://claude.com/code), OpenAI Codex, Cursor (https://cursor.com), Gemini CLI (https://geminicli.com), GitHub Copilot CLI (https://github.com/github/copilot-cli), Google Antigravity, or Kiro (https://kiro.dev) first."
+    opencode_detected && agents="$agents opencode"
+    [ -n "$agents" ] || die "No supported coding agent found (looked for: claude, codex, cursor, gemini, copilot, antigravity, kiro, muse, cortex code, grok cli, opencode). Install Claude Code (https://claude.com/code), OpenAI Codex, Cursor (https://cursor.com), Gemini CLI (https://geminicli.com), GitHub Copilot CLI (https://github.com/github/copilot-cli), Google Antigravity, Kiro (https://kiro.dev), or OpenCode (https://opencode.ai) first."
   fi
 
   # Credentials once — every plugin reads the machine env file, else the shared ~/.rogue-env.
   configure_credentials
 
-  local muse_failed=0 cortex_failed=0 grok_build_failed=0
+  local muse_failed=0 cortex_failed=0 grok_build_failed=0 opencode_failed=0
   for a in $agents; do
     case "$a" in
       claude)      install_claude ;;
@@ -1312,6 +1343,7 @@ main() {
       # Auto-detected, a failed Cortex install only warns; an explicit --cortex fails the run.
       cortex)      install_cortex || { [ -n "$WANT" ] && cortex_failed=1; } ;;
       grok_build)  install_grok_build || { [ -n "$WANT" ] && grok_build_failed=1; } ;;
+      opencode)    install_opencode || { [ -n "$WANT" ] && opencode_failed=1; } ;;
     esac
   done
 
@@ -1326,6 +1358,10 @@ main() {
   fi
   if [ "$grok_build_failed" = 1 ]; then
     warn "Grok CLI hooks were not installed. Other selected agents were processed; fix the Grok CLI error and retry --grok-build."
+    return 1
+  fi
+  if [ "$opencode_failed" = 1 ]; then
+    warn "OpenCode hooks were not installed. Other selected agents were processed; fix the OpenCode error and retry --opencode."
     return 1
   fi
   ok "Done. ${C_TEAL}Rogue Security${C_RESET} 🟢 (${agents# })"

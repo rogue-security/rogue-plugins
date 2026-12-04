@@ -1,0 +1,237 @@
+# Rogue Security - OpenCode installer for Windows (V1 `opencode`, V2 `opencode2`). Twin of install.sh.
+# Per user: <config>\plugins\rogue-security.js and the bridge folder <config>\rogue-security, where <config> is
+# OPENCODE_CONFIG_DIR, else XDG_CONFIG_HOME\opencode, else %USERPROFILE%\.config\opencode. Skipped when the managed
+# copy is installed.
+# -Managed (administrator): the bridge, the plugin (id rogue.managed) and its own rogue-hook.exe in
+# %ProgramData%\opencode\rogue-security, writable only by administrators, registered by adding "./rogue-security/plugin"
+# to the "plugin" list of the managed opencode.json(c). Removes the current user's per-user copy.
+# Both need rogue-hook at least the version pinned in rogue-hook.json and fail without it.
+param([switch]$Managed, [switch]$Uninstall, [switch]$Status)
+$ErrorActionPreference = 'Stop'
+$Entry = '"./rogue-security/plugin"'
+$Source = Split-Path -Parent $PSScriptRoot
+$UserHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
+$Utf8 = New-Object Text.UTF8Encoding($false)
+$pinMatch = [regex]::Match([IO.File]::ReadAllText((Join-Path $Source 'rogue-hook.json')), '"version"\s*:\s*"([0-9][0-9.]*)"')
+if (-not $pinMatch.Success) { throw "Missing or unreadable $(Join-Path $Source 'rogue-hook.json')" }
+$Pin = $pinMatch.Groups[1].Value
+
+$ManagedDir = if ($env:OPENCODE_TEST_MANAGED_CONFIG_DIR) { $env:OPENCODE_TEST_MANAGED_CONFIG_DIR } else { Join-Path $env:ProgramData 'opencode' }
+$ManagedRoot = Join-Path $ManagedDir 'rogue-security'
+$UserConfig = if ($env:OPENCODE_CONFIG_DIR) { $env:OPENCODE_CONFIG_DIR } elseif ($env:XDG_CONFIG_HOME) { Join-Path $env:XDG_CONFIG_HOME 'opencode' } else { [IO.Path]::Combine($UserHome, '.config', 'opencode') }
+$UserPlugin = [IO.Path]::Combine($UserConfig, 'plugins', 'rogue-security.js')
+if ($Managed) {
+    $ConfigDir = $ManagedDir
+    $Bin = [IO.Path]::Combine($ManagedRoot, 'bin', 'rogue-hook.exe')
+} else {
+    $ConfigDir = $UserConfig
+    $Bin = [IO.Path]::Combine($UserHome, '.rogue', 'bin', 'rogue-hook.exe')
+}
+if (-not [IO.Path]::IsPathRooted($ConfigDir)) { throw "The OpenCode config directory must be an absolute path: $ConfigDir" }
+$Root = Join-Path $ConfigDir 'rogue-security'
+
+function Get-BinVersion {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return '' }
+    try { $out = & $Path --version 2>$null } catch { return '' }
+    $m = [regex]::Match([string]$out, '^rogue-hook ([0-9][0-9.]*)')
+    if ($m.Success) { return $m.Groups[1].Value } else { return '' }
+}
+function Test-Binary {
+    param([string]$Path)
+    $v = Get-BinVersion $Path
+    if (-not $v) { return $false }
+    $a = @($v.Split('.') + @('0', '0', '0'))[0..2] | ForEach-Object { [int]$_ }
+    $b = @($Pin.Split('.') + @('0', '0', '0'))[0..2] | ForEach-Object { [int]$_ }
+    for ($i = 0; $i -lt 3; $i++) { if ($a[$i] -gt $b[$i]) { return $true }; if ($a[$i] -lt $b[$i]) { return $false } }
+    return $true
+}
+function Get-ManagedConfig {
+    foreach ($name in 'opencode.json', 'opencode.jsonc') {
+        $f = Join-Path $ManagedDir $name
+        if (Test-Path -LiteralPath $f -PathType Leaf) { return $f }
+    }
+    return (Join-Path $ManagedDir 'opencode.json')
+}
+
+# Adds the entry to the top-level "plugin" list of a JSON or JSONC text, keeping everything else as written.
+function Add-Entry {
+    param([string]$Text)
+    $depth = 0; $open = -1; $arr = -1; $key = ''; $colon = ''; $afterKey = $false; $start = 0
+    for ($i = 0; $i -lt $Text.Length; $i++) {
+        $c = $Text[$i]
+        $next = if ($i + 1 -lt $Text.Length) { $Text[$i + 1] } else { [char]0 }
+        if ($c -eq '/' -and $next -eq '/') { $i = $Text.IndexOf("`n", $i); if ($i -lt 0) { break }; continue }
+        if ($c -eq '/' -and $next -eq '*') { $i = $Text.IndexOf('*/', $i + 2); if ($i -lt 0) { break }; $i++; continue }
+        if ($c -eq '"') {
+            $start = $i
+            for ($i++; $i -lt $Text.Length -and $Text[$i] -ne '"'; $i++) { if ($Text[$i] -eq '\') { $i++ } }
+            if ($depth -eq 1) { $key = $Text.Substring($start + 1, $i - $start - 1); $afterKey = $true }
+            continue
+        }
+        if ([char]::IsWhiteSpace($c)) { continue }
+        if ($c -eq ':') { $colon = if ($depth -eq 1 -and $afterKey) { $key } else { '' }; $afterKey = $false; continue }
+        if ($c -eq '{' -or $c -eq '[') {
+            if ($depth -eq 0 -and $c -eq '{' -and $open -lt 0) { $open = $i }
+            if ($depth -eq 1 -and $c -eq '[' -and $colon -eq 'plugin' -and $arr -lt 0) { $arr = $i }
+            $depth++; $colon = ''; $afterKey = $false; continue
+        }
+        if ($c -eq '}' -or $c -eq ']') { $depth-- }
+        $colon = ''; $afterKey = $false
+    }
+    if ($arr -ge 0) {
+        $sep = if ($Text.Substring($arr + 1) -match '^\s*\]') { '' } else { ', ' }
+        return $Text.Insert($arr + 1, "$Entry$sep")
+    }
+    if ($open -lt 0) { return $null }
+    $tail = if ($Text.Substring($open + 1) -match '^\s*\}') { "`n" } else { ',' }
+    return $Text.Insert($open + 1, "`n  `"plugin`": [$Entry]$tail")
+}
+# Removes the entry, and the "plugin" key when this installer added it alone.
+function Remove-Entry {
+    param([string]$Text)
+    $e = [regex]::Escape($Entry)
+    $Text = [regex]::Replace($Text, "\r?\n  `"plugin`": \[$e\],?", '')
+    $Text = [regex]::Replace($Text, "$e\s*,[ \t]*", '')
+    $Text = [regex]::Replace($Text, ",\s*$e", '')
+    return $Text.Replace($Entry, '')
+}
+# Writes beside the target, then renames, so OpenCode never reads a half-written file.
+function Write-Atomic {
+    param([string]$Path, [string]$Text)
+    $tmp = "$Path.rogue-tmp-$PID"
+    [IO.File]::WriteAllText($tmp, $Text, $Utf8)
+    Move-Item -LiteralPath $tmp -Destination $Path -Force
+}
+
+if ($Status) {
+    if (-not $Managed -and (Test-Path -LiteralPath (Join-Path $ManagedRoot 'plugin\index.js'))) {
+        Write-Output "The managed OpenCode copy is installed in $ManagedRoot; the per-user copy is not used. Run -Managed -Status."
+        exit 0
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $Root 'plugin.json') -PathType Leaf)) { throw "Missing $(Join-Path $Root 'plugin.json')" }
+    if ($Managed) {
+        $index = Join-Path $Root 'plugin\index.js'
+        if (-not ((Test-Path -LiteralPath $index) -and (Select-String -LiteralPath $index -Pattern '^const ID = "rogue.managed"$' -Quiet))) { throw "Missing or modified $index" }
+        $config = Get-ManagedConfig
+        if (-not ((Test-Path -LiteralPath $config) -and [IO.File]::ReadAllText($config).Contains($Entry))) { throw "$config does not load $Entry" }
+    } elseif (-not ((Test-Path -LiteralPath $UserPlugin) -and (Select-String -LiteralPath $UserPlugin -Pattern '^const ID = "rogue-security"$' -Quiet))) {
+        throw "Missing or modified $UserPlugin"
+    }
+    if (-not (Test-Binary $Bin)) { throw "$Bin is missing or older than rogue-hook $Pin." }
+    Write-Output "OpenCode protection installed ($(if ($Managed) { 'managed' } else { 'per user' }), rogue-hook $(Get-BinVersion $Bin)). Start a new OpenCode session."
+    exit 0
+}
+
+if ($Managed) {
+    $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if (-not $admin) { throw '-Managed must run as administrator.' }
+} elseif (-not $Uninstall -and (Test-Path -LiteralPath (Join-Path $ManagedRoot 'plugin\index.js'))) {
+    Write-Output "The managed OpenCode copy is installed in $ManagedRoot, so no per-user copy is installed."
+    exit 0
+}
+
+New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
+# One installer at a time, so a concurrent run cannot lose the bridge's env file.
+$Lock = Join-Path $ConfigDir '.rogue-security.lock'
+New-Item -ItemType Directory -Path $Lock -ErrorAction Stop | Out-Null
+$New = Join-Path $ConfigDir ".rogue-security.new-$PID"
+$Old = "$New.old"
+$Outcome = Join-Path $ConfigDir ".rogue-security.outcome-$PID"
+try {
+    if ($Uninstall) {
+        if ($Managed) {
+            $config = Get-ManagedConfig
+            if ((Test-Path -LiteralPath $config) -and [IO.File]::ReadAllText($config).Contains($Entry)) {
+                $text = Remove-Entry ([IO.File]::ReadAllText($config))
+                # A config this installer created holds nothing else.
+                if (($text -replace '\s', '') -eq '{}') { Remove-Item -LiteralPath $config -Force } else { Write-Atomic $config $text }
+            }
+        } elseif (Test-Path -LiteralPath $UserPlugin) { Remove-Item -LiteralPath $UserPlugin -Force }
+        if (Test-Path -LiteralPath $Root) { Remove-Item -LiteralPath $Root -Recurse -Force }
+        Write-Output "Removed Rogue OpenCode protection from $ConfigDir; shared credentials and the rogue-hook binary preserved."
+        return
+    }
+
+    # Stage beside the destination, then swap, so OpenCode never loads a half-copied bridge.
+    New-Item -ItemType Directory -Path $New | Out-Null
+    if ($Managed) {
+        # Administrators and SYSTEM write it; users only read and run it. Everything inside inherits this.
+        & icacls $New /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Cannot restrict $New to administrators" }
+    }
+    foreach ($item in 'plugin.json', 'rogue-hook.json', 'rogue-security.js', 'scripts') { Copy-Item -LiteralPath (Join-Path $Source $item) -Destination $New -Recurse -Force }
+    # An update keeps a credential file placed in the bridge folder.
+    if (Test-Path -LiteralPath (Join-Path $Root 'env')) { Copy-Item -LiteralPath (Join-Path $Root 'env') -Destination $New }
+
+    $installer = [IO.Path]::Combine($New, 'scripts', 'native-bridge-install.ps1')
+    $env:ROGUE_NATIVE_BRIDGE_RETRY = '0'
+    $env:ROGUE_NATIVE_BRIDGE_OUTCOME = $Outcome
+    if ($Managed) {
+        New-Item -ItemType Directory -Force -Path (Join-Path $New 'plugin'), (Join-Path $New 'bin') | Out-Null
+        $code = [IO.File]::ReadAllText((Join-Path $Source 'rogue-security.js')) -replace '(?m)^const ID = "rogue-security"$', 'const ID = "rogue.managed"'
+        if ($code -notmatch '(?m)^const ID = "rogue.managed"$') { throw 'Cannot mark the plugin as the managed copy' }
+        [IO.File]::WriteAllText([IO.Path]::Combine($New, 'plugin', 'index.js'), $code, $Utf8)
+        # The managed binary is updated only here, from the pin, and never from a user's home.
+        if (Test-Binary $Bin) { Copy-Item -LiteralPath $Bin -Destination (Join-Path $New 'bin') }
+        else {
+            $env:ROGUE_NATIVE_BRIDGE_DIR = Join-Path $New 'bin'
+            & powershell -NoProfile -ExecutionPolicy Bypass -File $installer -Root $New
+        }
+        $check = [IO.Path]::Combine($New, 'bin', 'rogue-hook.exe')
+    } else {
+        # A missing binary is installed from the pin; an older one updates itself from the Rogue API.
+        if (-not (Test-Path -LiteralPath $Bin)) { & powershell -NoProfile -ExecutionPolicy Bypass -File $installer -Root $New }
+        elseif (-not (Test-Binary $Bin)) {
+            $saved = $env:ROGUE_PLUGIN_ROOT, $env:CLAUDE_PLUGIN_ROOT
+            $env:ROGUE_PLUGIN_ROOT = $null; $env:CLAUDE_PLUGIN_ROOT = $null
+            try { & $Bin self-update claude 2>$null | Out-Null } catch {}
+            $env:ROGUE_PLUGIN_ROOT, $env:CLAUDE_PLUGIN_ROOT = $saved
+        }
+        $check = $Bin
+    }
+    if (-not (Test-Binary $check)) {
+        $why = if (Test-Path -LiteralPath $Outcome) { ([IO.File]::ReadAllText($Outcome) -split ';')[0].Trim() } else { '' }
+        if ($why -match 'not served to this organization') { throw 'OpenCode protection needs the Rogue native bridge (rogue-hook), which this organization is not entitled to. Nothing was installed.' }
+        $found = Get-BinVersion $check
+        throw "OpenCode protection needs rogue-hook $Pin or later at $check (found: $(if ($found) { $found } else { 'none' })$(if ($why) { "; $why" })). Nothing was installed."
+    }
+
+    if (Test-Path -LiteralPath $Root) { Move-Item -LiteralPath $Root -Destination $Old }
+    try { Move-Item -LiteralPath $New -Destination $Root }
+    catch {
+        if ((Test-Path -LiteralPath $Old) -and -not (Test-Path -LiteralPath $Root)) { Move-Item -LiteralPath $Old -Destination $Root }
+        throw
+    }
+
+    if ($Managed) {
+        $config = Get-ManagedConfig
+        if (-not (Test-Path -LiteralPath $config)) { Write-Atomic $config "{`n  `"plugin`": [$Entry]`n}`n" }
+        else {
+            $text = [IO.File]::ReadAllText($config)
+            if (-not $text.Contains($Entry)) {
+                $merged = Add-Entry $text
+                if ($null -eq $merged) { throw "$config has no top-level object to add the plugin to. Add $Entry to its `"plugin`" list by hand." }
+                Write-Atomic $config $merged
+            }
+        }
+        if (Test-Path -LiteralPath $UserPlugin) {
+            if (Select-String -LiteralPath $UserPlugin -Pattern '^const ID = "rogue-security"$' -Quiet) {
+                Remove-Item -LiteralPath $UserPlugin -Force
+                $userRoot = Join-Path $UserConfig 'rogue-security'
+                if (Test-Path -LiteralPath $userRoot) { Remove-Item -LiteralPath $userRoot -Recurse -Force }
+                Write-Output "Removed the per-user copy in $UserConfig (the managed copy covers it)."
+            }
+        }
+        if (-not (Test-Path -LiteralPath (Join-Path $env:ProgramData 'rogue\env'))) { Write-Warning "$(Join-Path $env:ProgramData 'rogue\env') is missing; the managed hooks stay silent until it holds ROGUE_API_KEY." }
+        Write-Output "Installed Rogue OpenCode protection for every user ($Root, registered in $config). Start a new OpenCode session."
+    } else {
+        New-Item -ItemType Directory -Force -Path (Split-Path $UserPlugin) | Out-Null
+        Write-Atomic $UserPlugin ([IO.File]::ReadAllText((Join-Path $Source 'rogue-security.js')))
+        Write-Output "Installed Rogue OpenCode protection in $UserPlugin (bridge in $Root). Start a new OpenCode session."
+    }
+} finally {
+    foreach ($path in $New, $Outcome) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force } }
+    if ((Test-Path -LiteralPath $Old) -and (Test-Path -LiteralPath $Root)) { Remove-Item -LiteralPath $Old -Recurse -Force }
+    Remove-Item -LiteralPath $Lock -Recurse -Force
+}

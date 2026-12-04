@@ -97,6 +97,11 @@ jobs:
           pwsh -NoProfile -File tests/test_cortex_ps1.ps1
           pwsh -NoProfile -File tests/test_grok_build_ps1.ps1
 
+      - name: OpenCode shim and installer tests
+        run: |
+          node --test plugins/opencode/test/*.test.mjs
+          bash tests/test_opencode_sh.sh
+
       - name: Shell unit tests
         # Mostly the dependency-free ones, plus the Cursor dispatcher end-to-end
         # suite, whose python3 mock server the runner already has. dash is
