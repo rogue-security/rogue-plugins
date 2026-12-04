@@ -53,6 +53,19 @@ usable_bridge() {
   [ -f "$BIN" ] && [ ! -L "$BIN" ] && [ ! -L "$HOME/.rogue/bin" ] && [ ! -L "$HOME/.rogue" ] && owned "$HOME/.rogue" && owned "$HOME/.rogue/bin" && owned "$BIN" || return 1
   v="$(bridge_version)" && [ -n "$v" ] && at_least "$v" "$MIN_BRIDGE"
 }
+# Pi loads only an extensions folder's own entry point when it has one, and skips Rogue's file beside it.
+shadowed() {
+  local d="$AGENT_DIR/extensions"
+  if [ -e "$d/index.ts" ] || [ -e "$d/index.js" ]; then return 0; fi
+  # ponytail: needs node to read package.json, as Pi does; without node only the index files count.
+  [ -f "$d/package.json" ] && command -v node >/dev/null 2>&1 || return 1
+  node -e 'const fs = require("fs"), path = require("path"), d = process.argv[1];
+    try {
+      const e = JSON.parse(fs.readFileSync(path.join(d, "package.json"), "utf8").replace(/^\uFEFF/, "")).pi?.extensions;
+      process.exit(Array.isArray(e) && e.every((x) => typeof x === "string") && e.some((x) => fs.existsSync(path.resolve(d, x))) ? 0 : 1);
+    } catch { process.exit(1); }' "$d" 2>/dev/null
+}
+SHADOWED="Pi would skip $EXT: $AGENT_DIR/extensions has its own entry point (index.ts, index.js or package.json pi.extensions). Move that extension into its own folder, then run the installer again."
 # The bridge's own order: the first trusted file holding a key, else the environment.
 load_credentials() {
   local f
@@ -68,6 +81,7 @@ if [ "$MODE" = --status ]; then
   [ -r "$ROOT/plugin.json" ] || die "Missing $ROOT/plugin.json"
   [ -f "$EXT" ] || die "Missing $EXT"
   cmp -s "$EXT" "$ROOT/rogue-security.js" || die "$EXT was modified; run the installer again."
+  ! shadowed || die "$SHADOWED"
   echo "Pi protection installed: $EXT, rogue-hook $(bridge_version). Start a new pi session to verify live traffic."
   exit 0
 fi
@@ -79,6 +93,7 @@ if [ "$MODE" = --uninstall ]; then
   exit 0
 fi
 
+! shadowed || die "$SHADOWED"
 tmp=""
 trap '[ -z "$tmp" ] || rm -f "$tmp" "$tmp.sig"' EXIT
 umask 022

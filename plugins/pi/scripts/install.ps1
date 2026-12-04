@@ -22,11 +22,20 @@ $Source = Split-Path -Parent $PSScriptRoot
 function Get-Sha256([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
 function Get-BridgeVersion {
     if (-not (Test-Path -LiteralPath $Bin -PathType Leaf)) { return $null }
-    if ((Get-Item -LiteralPath $Bin).LinkType -or (Get-Item -LiteralPath $BinDir).LinkType) { return $null }
+    if ((Get-Item -LiteralPath $Bin).LinkType -or (Get-Item -LiteralPath $BinDir).LinkType -or (Get-Item -LiteralPath (Split-Path -Parent $BinDir)).LinkType) { return $null }
     $out = & $Bin --version 2>$null
     if ($LASTEXITCODE -eq 0 -and "$out" -match '^rogue-hook (\d+\.\d+\.\d+)$') { return [version]$Matches[1] }
     return $null
 }
+# Pi loads only an extensions folder's own entry point when it has one, and skips Rogue's file beside it.
+function Test-Shadowed {
+    $d = Split-Path -Parent $Ext
+    if ((Test-Path -LiteralPath (Join-Path $d 'index.ts')) -or (Test-Path -LiteralPath (Join-Path $d 'index.js'))) { return $true }
+    try { $entries = @((Get-Content -LiteralPath (Join-Path $d 'package.json') -Raw -ErrorAction Stop | ConvertFrom-Json).pi.extensions) } catch { return $false }
+    if (-not $entries -or ($entries | Where-Object { $_ -isnot [string] })) { return $false }
+    return [bool]($entries | Where-Object { Test-Path -LiteralPath ([IO.Path]::Combine($d, $_)) })
+}
+$Shadowed = "Pi would skip ${Ext}: $(Split-Path -Parent $Ext) has its own entry point (index.ts, index.js or package.json pi.extensions). Move that extension into its own folder, then run the installer again."
 function Test-UsableBridge { $v = Get-BridgeVersion; return [bool]($v -and $v -ge $MinBridge) }
 
 if ($Status) {
@@ -34,6 +43,7 @@ if ($Status) {
     if (-not (Test-Path -LiteralPath (Join-Path $Root 'plugin.json') -PathType Leaf)) { throw "Missing $Root\plugin.json" }
     if (-not (Test-Path -LiteralPath $Ext -PathType Leaf)) { throw "Missing $Ext" }
     if ((Get-Sha256 $Ext) -ne (Get-Sha256 (Join-Path $Root 'rogue-security.js'))) { throw "$Ext was modified; run the installer again." }
+    if (Test-Shadowed) { throw $Shadowed }
     Write-Output "Pi protection installed: $Ext, rogue-hook $(Get-BridgeVersion). Start a new pi session to verify live traffic."
     exit 0
 }
@@ -44,6 +54,8 @@ if ($Uninstall) {
     Write-Output "Removed Rogue's Pi extension. $Bin stays: other agents may use it."
     exit 0
 }
+
+if (Test-Shadowed) { throw $Shadowed }
 
 function Install-Bridge {
     $pin = [IO.File]::ReadAllText((Join-Path $Source 'rogue-hook.json')) | ConvertFrom-Json

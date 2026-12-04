@@ -46,6 +46,17 @@ try {
     $env:PI_CODING_AGENT_DIR = 'relative\dir'
     Check 'a relative PI_CODING_AGENT_DIR is refused' { -not (Run @()) }
     $env:PI_CODING_AGENT_DIR = $null
+    $Extensions = Split-Path -Parent $Ext
+    Check 'reinstall for the entry-point checks' { Run @() }
+    Set-Content -LiteralPath (Join-Path $Extensions 'other.js') -Value ''
+    Set-Content -LiteralPath (Join-Path $Extensions 'package.json') -Value '{"pi":{"extensions":["./missing.js"]}}'
+    Check '-Status passes when package.json lists no file that exists' { Run @('-Status') }
+    Set-Content -LiteralPath (Join-Path $Extensions 'package.json') -Value '{"pi":{"extensions":["other.js"]}}'
+    Check '-Status fails once a package.json entry point hides the extension' { -not (Run @('-Status')) }
+    Remove-Item -LiteralPath (Join-Path $Extensions 'package.json') -Force
+    Set-Content -LiteralPath (Join-Path $Extensions 'index.ts') -Value ''
+    Check 'an index.ts that hides the extension fails the install' { -not (Run @()) }
+    Remove-Item -LiteralPath (Join-Path $Extensions 'index.ts') -Force
     Remove-Item -LiteralPath $Bin -Force
     Remove-Item -LiteralPath (Join-Path $Bundle 'rogue-hook.json') -Force -ErrorAction SilentlyContinue
     Check 'with no bridge and no pin, nothing is installed' { -not (Run @()) }

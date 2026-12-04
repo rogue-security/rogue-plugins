@@ -139,16 +139,28 @@ test("a message that only looks like a block notice is still judged", async () =
   assert.deepEqual(sent.map((s) => s.prompt_source), ["interactive", "expanded", "custom"]);
 });
 
-test("a check the user cancels allows nothing and is judged again", async () => {
+test("a message whose check the user cancels is stored as a notice, never as its text", async () => {
+  const { handlers, ctx } = load({ UserPromptSubmit: () => ((ctx.signal = { aborted: true }), {}) });
+  const out = await handlers.message_end({ message: { role: "user", content: "secret" } }, ctx);
+  assert.match(out.message.content[0].text, /check was cancelled/);
+  assert.equal(ctx.aborted, 1);
+});
+
+test("a block Rogue already answered wins over Esc", async () => {
+  const { handlers, ctx } = load({ UserPromptSubmit: () => ((ctx.signal = { aborted: true }), { decision: "block", reason: "no" }) });
+  const out = await handlers.message_end({ message: { role: "user", content: "secret" } }, ctx);
+  assert.match(out.message.content[0].text, /: no\]/);
+});
+
+test("a cancelled check before a request hides what is unjudged, then judges it again", async () => {
   let cancel = true;
   const { handlers, sent, ctx } = load({ UserPromptSubmit: () => ((ctx.signal = { aborted: cancel }), {}) });
-  const m = { role: "user", content: "queued steer" };
-  assert.equal(await handlers.message_end({ message: m }, ctx), undefined);
+  const m = { role: "user", content: "added by another extension" };
   const req = await handlers.context({ messages: [m] }, ctx);
   assert.match(req.messages[0].content[0].text, /cancelled/);
   cancel = false;
   assert.equal(await handlers.context({ messages: [m] }, ctx), undefined);
-  assert.equal(sent.length, 3);
+  assert.equal(sent.length, 2);
 });
 
 test("a tool result past the cap reaches the model only as far as Rogue checked it", async () => {
@@ -248,6 +260,21 @@ test("a blocked result is withheld and the run stops", async () => {
   assert.equal(out.isError, true);
   assert.equal(out.structuredContent, undefined);
   assert.equal(ctx.aborted, 1);
+});
+
+test("a top-level result whose structuredContent is past the cap keeps only its checked text", async () => {
+  const { handlers, ctx } = load();
+  const out = await handlers.tool_result(result({ content: [{ type: "text", text: "short" }], structuredContent: { big: "x".repeat(300_000) } }), ctx);
+  assert.deepEqual(out.content, [{ type: "text", text: "short" }]);
+  assert.equal(out.structuredContent, undefined);
+});
+
+test("a result whose check was cancelled is withheld", async () => {
+  const { handlers, ctx } = load({ PostToolUse: () => ((ctx.signal = { aborted: true }), {}) });
+  const out = await handlers.tool_result(result({ structuredContent: { secret: 1 } }), ctx);
+  assert.equal(out.isError, true);
+  assert.equal(out.structuredContent, undefined);
+  assert.match(JSON.stringify(out.content), /cancelled/);
 });
 
 test("errors are judged as results, with their data", async () => {

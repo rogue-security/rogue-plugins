@@ -46,7 +46,7 @@ URL="http://127.0.0.1:$(cat "$T/port")"
 # install <home> [args...]: the installer with a fresh environment.
 install() {
   local h="$1"; shift
-  env -i PATH="/usr/bin:/bin:/usr/sbin:/sbin" HOME="$h" ROGUE_API_KEY="${KEY-rg_test}" ROGUE_BASE_URL="$URL" \
+  env -i PATH="${XPATH:+$XPATH:}/usr/bin:/bin:/usr/sbin:/sbin" HOME="$h" ROGUE_API_KEY="${KEY-rg_test}" ROGUE_BASE_URL="$URL" \
     ROGUE_TEST_SYSTEM_ENV_FILE="$T/no-system-env" \
     ${PI_DIR:+PI_CODING_AGENT_DIR="$PI_DIR"} bash "$PLUGIN/scripts/install.sh" "$@"
 }
@@ -84,6 +84,15 @@ check "the key and URL come from ~/.rogue-env" 'KEY= URL=http://127.0.0.1:9 inst
 H="$(newhome 6)"
 check "PI_CODING_AGENT_DIR with ~ is expanded as Pi does" 'PI_DIR="~/custom" install "$H" && [ -f "$H/custom/extensions/rogue-security.js" ]'
 check "a relative PI_CODING_AGENT_DIR is refused" '! PI_DIR="rel/dir" install "$H"'
+
+H="$(newhome 8)"
+mkdir -p "$H/.pi/agent/extensions"; : > "$H/.pi/agent/extensions/index.ts"
+check "an extensions index.ts that hides Rogue's file installs nothing" 'install "$H" 2>&1 | grep -q "Pi would skip" && [ ! -e "$H/.rogue/bin/rogue-hook" ] && [ ! -e "$H/.pi/agent/extensions/rogue-security.js" ]'
+NODE="$(command -v node)"
+if [ -n "$NODE" ]; then
+  H="$(newhome 9)"; X="$H/.pi/agent/extensions"
+  check "--status fails once a package.json entry point hides the extension" 'install "$H" && : > "$X/other.js" && echo "{\"pi\":{\"extensions\":[\"./missing.js\"]}}" > "$X/package.json" && XPATH="$(dirname "$NODE")" install "$H" --status && echo "{\"pi\":{\"extensions\":[\"other.js\"]}}" > "$X/package.json" && ! XPATH="$(dirname "$NODE")" install "$H" --status'
+fi
 
 rm -f "$PLUGIN/rogue-hook.json"
 H="$(newhome 7)"

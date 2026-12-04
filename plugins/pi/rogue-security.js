@@ -95,12 +95,14 @@ export default function rogueSecurity(pi, deps = {}) {
       { prompt: clip(text), prompt_source: source, image_count: images, ...(big && { truncated: true }) },
       BLOCKING_MS,
     );
-    if (ctx?.signal?.aborted) return CANCELLED;
     // A killed session answers with both a block and continue:false; the kill also stops the run.
     const stop = killed(ctx, answer);
     if (stop) return stop;
+    // An answer that blocks wins over Esc; Esc with no answer leaves the prompt unjudged.
+    const blocked = blockReason(answer);
+    if (!blocked && ctx?.signal?.aborted) return CANCELLED;
     // Past the cap Rogue did not see the whole prompt.
-    const reason = blockReason(answer) ?? (big ? "the prompt is too large to check" : null);
+    const reason = blocked ?? (big ? "the prompt is too large to check" : null);
     if (reason) notify(ctx, reason, "error");
     return reason;
   }
@@ -171,8 +173,9 @@ export default function rogueSecurity(pi, deps = {}) {
         session.passed.splice(0, i + 1);
       } else {
         if (m.role === "user") session.passed.shift();
-        const reason = await judge(ctx, text, m.role === "custom" ? "custom" : "expanded", imageCount(m));
-        if (reason === CANCELLED) return undefined;
+        const judged = await judge(ctx, text, m.role === "custom" ? "custom" : "expanded", imageCount(m));
+        // Pi stores what this returns, and resumed history counts as judged: an unjudged message is stored as the notice.
+        const reason = judged === CANCELLED ? "the check was cancelled" : judged;
         if (reason) {
           safe(() => ctx.abort());
           const stored = { ...m, content: notice(reason) };
@@ -355,12 +358,14 @@ export default function rogueSecurity(pi, deps = {}) {
       // A block withholds the output from the model and from a calling script, and stops the run.
       const stop = killed(ctx, answer);
       if (stop) return withheld(stop);
+      // Esc during the check leaves the result unjudged, and the run is stopping anyway.
+      if (ctx?.signal?.aborted) return withheld("the check was cancelled");
       // A script reads a nested result whole; past the cap Rogue did not see all of it.
       if (event.parentToolCallId && response.truncated) return withheld("the tool output is too large to check");
       const steers = [...queued];
       if (answer?.decision === "block" && typeof answer.reason === "string") steers.push(answer.reason);
-      // The model reads content; past the cap it gets only the part Rogue checked.
-      const clipped = !event.parentToolCallId && messageText(event).length > MAX_FIELD;
+      // Past the cap the model gets only the text Rogue checked, and no structuredContent.
+      const clipped = !event.parentToolCallId && Boolean(response.truncated);
       if (steers.length === 0 && !clipped) return undefined;
       // A nested call's script reads its typed result, so the steer waits for the calling tool's result.
       if (event.parentToolCallId) {
