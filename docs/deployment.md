@@ -321,7 +321,9 @@ Linux, `%USERPROFILE%\.rogue\bin\rogue-hook.exe` on Windows.
   binary. On a Mac with the Rogue endpoint agent, the agent's managed Claude Code
   hooks hand events to the user's binary when it is installed, but only while
   the agent's anti-tamper is on and protects that user's home. There, nothing
-  but the signed `rogue-hook` runs from `~/.rogue/bin`. Anywhere else, the hooks
+  but the signed `rogue-hook` runs from `~/.rogue/bin`. Before each hand-off, the
+  hooks check that anti-tamper refuses their write to a probe file, so a stopped
+  or exited agent never leaves them handing off. Anywhere else, the hooks
   handle events themselves. These hooks never install the binary themselves. If the system refuses to
   start the binary, the hooks handle the event themselves. On these Macs the
   agent writes `/etc/rogue/env` with only the key and URL, and anti-tamper keeps

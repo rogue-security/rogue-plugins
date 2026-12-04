@@ -24,7 +24,8 @@
 # Managed hooks (ROGUE_HOOK_SOURCE=managed) hand off only from the Rogue endpoint's bridge, the
 # claude-bridge inside its app bundle, and only for a home its anti-tamper protects: there nothing
 # but the signed rogue-hook runs from ~/.rogue/bin. The endpoint's extension lists those homes in
-# a root-owned file while it enforces and rewrites it every 30 seconds. Managed hooks take the
+# a root-owned file while it enforces and rewrites it every 30 seconds. Before each hand-off the
+# hooks also check that it enforces right now: it refuses their write to a probe file. Managed hooks take the
 # directory from the account's home, never from $HOME or ROGUE_NATIVE_BRIDGE_DIR, which the user
 # sets, and never start the installer.
 #   ROGUE_NATIVE_BRIDGE=0           every family stays on its script bridge
@@ -96,6 +97,16 @@ rogue_native_handoff() {
     # endpoint's anti-tamper does not protect a home that has one.
     [ -L "$_rn_bin" ] && return 0
     rogue_path_is_protected "$_rn_bin" || return 0
+    # Anti-tamper refuses every write to this root-owned, world-writable probe while it runs and
+    # enforces. A write that goes through, or fails for another reason, means nothing checks the
+    # binary at launch now, whatever the list says. Owner, mode and flags rule out other refusals.
+    if [ "$_rn_managed" = 1 ]; then
+      _rn_probe="/Library/Application Support/RogueManagedState/enforcement-probe"
+      [ -f "$_rn_probe" ] && [ ! -L "$_rn_probe" ] || return 0
+      [ "$(stat -f '%u %Lp %f' "$_rn_probe" 2>/dev/null)" = "0 666 0" ] || return 0
+      _rn_err=$( { : >> "$_rn_probe"; } 2>&1 ) && return 0
+      case "$_rn_err" in *"Operation not permitted"*) ;; *) return 0 ;; esac
+    fi
     shift 2
     ROGUE_PLUGIN_ROOT="$_rn_root"; export ROGUE_PLUGIN_ROOT
     # Not exec: a failed exec ends the shell. A refused launch is 126 or 127 from the shell, which
