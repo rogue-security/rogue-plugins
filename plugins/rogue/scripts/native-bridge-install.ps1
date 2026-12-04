@@ -52,7 +52,12 @@ function New-RogueDir {
 $rogueDir = Join-Path $home_ '.rogue'
 New-RogueDir $rogueDir
 $logPath = Join-Path $rogueDir 'hook-binary.log'
-function Say { param([string]$Msg) Add-Content -LiteralPath $logPath -Encoding UTF8 -Value "$((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')) rogue-hook ${version}: $Msg" }
+# install.ps1 sets ROGUE_NATIVE_BRIDGE_OUTCOME to learn this attempt's outcome: other attempts share the log.
+function Say {
+    param([string]$Msg)
+    Add-Content -LiteralPath $logPath -Encoding UTF8 -Value "$((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')) rogue-hook ${version}: $Msg"
+    if ($env:ROGUE_NATIVE_BRIDGE_OUTCOME) { Set-Content -LiteralPath $env:ROGUE_NATIVE_BRIDGE_OUTCOME -Encoding UTF8 -Value $Msg -ErrorAction SilentlyContinue }
+}
 function Give-Up { param([string]$Why) Say "$Why; the script bridge handles events"; exit 0 }
 
 # One install or update at a time: the binary's own OS file lock (std's LockFileEx over the whole
@@ -114,8 +119,12 @@ try {
         $resp = Invoke-RestMethod -Method Get -TimeoutSec 15 -Headers @{ 'x-rogue-api-key' = $creds.ROGUE_API_KEY } `
             -Uri "$base/api/v1/hooks/download?version=$version&os=$os&arch=$arch"
     } catch {
-        # 404: the API does not serve the binary to this organization. install.ps1 matches this text.
-        if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) { Give-Up 'not served to this organization' }
+        # The route answers 404 both to an organization it does not serve the binary to and for a
+        # release it does not have. Only the first is no fault; install.ps1 matches its text.
+        if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) {
+            if ("$($_.ErrorDetails.Message)" -match 'for this organization') { Give-Up 'not served to this organization' }
+            Give-Up "release $version not found for $platform"
+        }
         Give-Up "no download URL for $platform"
     }
     if (-not $resp.url) { Give-Up "no download URL for $platform" }

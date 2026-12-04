@@ -355,6 +355,43 @@ try {
     Check 'no binary' $false (Get-Installed)
     Contains 'log reports it' '0.5.0: downloaded binary does not run here' (Get-Log)
     Check 'no temp file left' 0 (Get-Staged)
+
+    Write-Host "the route's two 404s: an organization it does not serve, and a release it does not have"
+    New-Stub '0.6.0'
+    Set-Pin '0.6.0' (Get-Sha (Join-Path $srv 'blob'))
+    $outcome = Join-Path $work 'outcome'
+    foreach ($case in @(@('not-served', 'not served to this organization;'), @('missing', 'release 0.6.0 not found for '))) {
+        [IO.File]::WriteAllText((Join-Path $srv $case[0]), '')
+        Invoke-Install @{ ROGUE_NATIVE_BRIDGE_OUTCOME = $outcome }
+        Remove-Item -LiteralPath (Join-Path $srv $case[0])
+        Check "no binary ($($case[0]))" $false (Get-Installed)
+        Contains "this attempt's outcome ($($case[0]))" $case[1] ([IO.File]::ReadAllText($outcome))
+    }
+
+    Write-Host 'install.ps1 installs from the plugins this run installed, and says why when it cannot'
+    $installPs1 = (Join-Path $repo 'install.ps1').Replace("'", "''")
+    function Invoke-Bootstrap {
+        param([string[]]$Roots)
+        Remove-Item -LiteralPath (Join-Path $binDir $exe), (Join-Path (Join-Path $sbHome '.rogue') '.native-bridge-attempt') -ErrorAction SilentlyContinue
+        [IO.File]::WriteAllText((Join-Path $srv 'requests'), '')
+        $list = ($Roots | ForEach-Object { "'" + $_.Replace("'", "''") + "'" }) -join ','
+        (Invoke-Fresh -Code "`$env:ROGUE_INSTALL_LIB_ONLY = '1'; . '$installPs1'; Install-NativeBridge @($list)").Out
+    }
+    New-Stub '0.7.0'
+    Set-Pin '0.7.0' (Get-Sha (Join-Path $srv 'blob'))
+    # A plugin whose pin names no version: its installer stops before any attempt.
+    $noVersion = Join-Path $work 'no-version'
+    Copy-Item -Recurse -LiteralPath $plugin -Destination $noVersion
+    [IO.File]::WriteAllText((Join-Path $noVersion 'rogue-hook.json'), (Get-Content -LiteralPath (Join-Path $plugin 'rogue-hook.json') | Where-Object { $_ -notmatch '"version"' }) -join "`n")
+    [IO.File]::WriteAllText((Join-Path $srv 'not-served'), '')
+    Check 'not served: no warning' '' (Invoke-Bootstrap @($plugin)).Trim()
+    Remove-Item -LiteralPath (Join-Path $srv 'not-served')
+    [IO.File]::WriteAllText((Join-Path $srv 'missing'), '')
+    Contains 'missing release: warns' 'not installed (release 0.7.0 not found for ' (Invoke-Bootstrap @($plugin))
+    Remove-Item -LiteralPath (Join-Path $srv 'missing')
+    $out = Invoke-Bootstrap @($noVersion, $plugin)
+    Check 'a plugin whose installer makes no attempt is passed over' $true (Get-Installed)
+    Contains 'and says so' 'Native bridge -> ' $out
 } finally {
     if ($server) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
     Remove-Item -Recurse -Force -LiteralPath $work -ErrorAction SilentlyContinue

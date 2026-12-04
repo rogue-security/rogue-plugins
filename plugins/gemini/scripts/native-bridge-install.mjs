@@ -59,10 +59,13 @@ function runLocked(lockFile) {
   return !spawnSync("perl", ["-MFcntl=:flock", "-e", PERL_LOCK, lockFile, ...self], opts).error;
 }
 
+// install.sh and install.ps1 set ROGUE_NATIVE_BRIDGE_OUTCOME to learn this attempt's outcome:
+// other attempts share the log.
 function say(msg) {
   const ts = new Date().toISOString().replace(/\.\d+Z$/, "Z");
   try {
     fs.appendFileSync(path.join(HOME, ".rogue", "hook-binary.log"), `${ts} rogue-hook ${version}: ${msg}\n`);
+    if (process.env.ROGUE_NATIVE_BRIDGE_OUTCOME) fs.writeFileSync(process.env.ROGUE_NATIVE_BRIDGE_OUTCOME, `${msg}\n`);
   } catch {
     /* best-effort */
   }
@@ -157,15 +160,21 @@ async function main() {
   const base = (env.ROGUE_BASE_URL || "https://api.rogue.security").replace(/\/+$/, "");
   let url = "";
   let signature = "";
+  let notFound = null;
   try {
     const resp = await fetch(
       `${base}/api/v1/hooks/download?version=${version}&os=${os}&arch=${arch}`,
       { headers: { "x-rogue-api-key": apiKey }, signal: AbortSignal.timeout(15000) },
     );
     if (resp.ok) ({ url = "", signature = "" } = (await resp.json()) || {});
+    // The route answers 404 both to an organization it does not serve the binary to and for a
+    // release it does not have. Only the first is no fault; the installers match its text.
+    else if (resp.status === 404) notFound = await resp.text();
   } catch {
     /* handled below */
   }
+  if (notFound?.includes("for this organization")) giveUp("not served to this organization");
+  if (notFound !== null) giveUp(`release ${version} not found for ${key}`);
   if (typeof url !== "string" || !url) giveUp(`no download URL for ${key}`);
 
   // Staged beside the binary's own updates: on the same volume, so the rename is atomic.
