@@ -18,7 +18,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { HOME, IS_WIN, loadEnvFiles, nativePathIsProtected } from "./shared.mjs";
+import { HOME, IS_WIN, dirChainIsProtected, inUserRoot, loadEnvFiles, nativePathIsProtected } from "./shared.mjs";
 import { EXE, nativeDir, pinnedVersion } from "./native-bridge.mjs";
 
 const ROOT = process.argv[2] || "";
@@ -186,7 +186,14 @@ async function main() {
     giveUp(`cannot create ${dir}`);
   }
   if (!nativePathIsProtected(dest)) unsafe();
-  tmp = path.join(stage, `rogue-hook.first.${process.pid}${IS_WIN ? ".exe" : ""}`);
+  const staged = path.join(stage, `rogue-hook.first.${process.pid}${IS_WIN ? ".exe" : ""}`);
+  // The probe below runs the staged file, so no other user may swap it after the hash check. On
+  // Windows, as for the binary, only the per-user default directory with no link along it.
+  const stageIsProtected = IS_WIN
+    ? inUserRoot(staged, process.env.USERPROFILE || "", "updates")
+    : dirChainIsProtected(stage);
+  if (!stageIsProtected) giveUp(`${stage} is not protected from other users`);
+  tmp = staged;
   let data;
   try {
     const resp = await fetch(url, { signal: AbortSignal.timeout(120000) });
