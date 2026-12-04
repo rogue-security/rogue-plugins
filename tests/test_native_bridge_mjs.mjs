@@ -383,6 +383,29 @@ test("the route's two 404s: an organization it does not serve, and a release it 
   }
 });
 
+test("a staging directory another user could write: nothing downloaded, probed or installed", posix, async () => {
+  fs.rmSync(BIN, { force: true });
+  const probed = path.join(WORK, "probed");
+  blob = Buffer.from(`#!/bin/sh\n[ "$1" = --version ] && { touch '${probed}'; echo "rogue-hook 0.8.0"; }\n`);
+  pin("0.8.0", sha(blob));
+  const stage = path.join(HOME, ".rogue", "updates");
+  fs.mkdirSync(stage, { recursive: true });
+  fs.chmodSync(stage, 0o777);
+  try {
+    await install();
+    assert.equal(installed(), false);
+    assert.equal(fs.existsSync(probed), false, "the staged file never ran");
+    assert.equal(requests.some((r) => r.startsWith("/blob")), false, "nothing downloaded");
+    assert.match(binaryLog(), new RegExp(`0\\.8\\.0: ${stage.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} is not protected from other users`));
+  } finally {
+    fs.chmodSync(stage, 0o755);
+  }
+  await install();
+  assert.equal(installed(), true, "a protected staging directory installs it");
+  assert.equal(fs.existsSync(probed), true);
+  fs.rmSync(BIN, { force: true });
+});
+
 test("no API key installs nothing", posix, async () => {
   stub("0.4.0");
   pin("0.4.0", sha(blob));
@@ -449,6 +472,9 @@ test("Windows rule: only the per-user default root, with no link along the way",
   assert.equal(inUserRoot(path.join(root, EXE_NAME), ""), false, "no user profile");
   assert.equal(inUserRoot(path.join(WORK, "custom", EXE_NAME), home), false, "custom root");
   assert.equal(inUserRoot(path.join(`${root}-other`, EXE_NAME), home), false, "a sibling that only shares the prefix");
+  const stage = path.join(home, ".rogue", "updates", `rogue-hook.first.1${EXE_NAME.slice(10)}`);
+  assert.equal(inUserRoot(stage, home, "updates"), true, "the staging directory");
+  assert.equal(inUserRoot(stage, home), false, "the staging directory is not the binary's");
   if (process.platform !== "win32") {
     const linked = path.join(WORK, "linked-home");
     fs.mkdirSync(path.join(WORK, "elsewhere"), { recursive: true });
