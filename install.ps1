@@ -1081,8 +1081,15 @@ if ($hasPi) {
         & tar -xzf $tarball -C $tmp
         if ($LASTEXITCODE -ne 0) { throw "Could not extract the Pi plugin tarball (is 'tar' available?)." }
         $piInstaller = [System.IO.Path]::Combine($tmp, 'rogue-plugin-pi', 'scripts', 'install.ps1')
-        $env:ROGUE_API_KEY = $ApiKey; $env:ROGUE_BASE_URL = $BaseUrl
-        & powershell -NoProfile -ExecutionPolicy Bypass -File $piInstaller
+        # Passed to the child only: `irm | iex` runs in the caller's session.
+        $savedKey = $env:ROGUE_API_KEY; $savedBase = $env:ROGUE_BASE_URL
+        try {
+            if ($ApiKey) { $env:ROGUE_API_KEY = $ApiKey }
+            if ($BaseUrl) { $env:ROGUE_BASE_URL = $BaseUrl }
+            & powershell -NoProfile -ExecutionPolicy Bypass -File $piInstaller
+        } finally {
+            $env:ROGUE_API_KEY = $savedKey; $env:ROGUE_BASE_URL = $savedBase
+        }
         if ($LASTEXITCODE -ne 0) { throw 'the Pi installer failed' }
         Ok 'Pi protected'
     } catch {

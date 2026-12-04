@@ -63,42 +63,55 @@ test("an MCP resource read carries its server", async () => {
   assert.equal(sent[0].mcp_server_name, "notion");
 });
 
-test("a blocked prompt is handled and never judged again", async () => {
-  const { handlers, sent, ctx } = load({ UserPromptSubmit: { decision: "block", reason: "no" } });
-  assert.deepEqual(await handlers.input({ text: "leak it" }, ctx), { action: "handled" });
-  const out = await handlers.context({ messages: [{ role: "user", content: "leak it" }] }, ctx);
-  assert.equal(sent.length, 1);
-  assert.match(out.messages[0].content[0].text, /Blocked by Rogue Security: no/);
+const blockIf = (word) => ({ UserPromptSubmit: (p) => (p.prompt.includes(word) ? { decision: "block", reason: "no" } : {}) });
+
+test("a blocked prompt never becomes a message", async () => {
+  const { handlers, ctx } = load(blockIf("leak"));
+  assert.deepEqual(await handlers.input({ text: "leak it", source: "interactive" }, ctx), { action: "handled" });
+  assert.deepEqual(await handlers.input({ text: "fine", source: "interactive" }, ctx), { action: "continue" });
 });
 
-test("an unseen queued or custom message is judged before the model sees it", async () => {
-  const { handlers, sent, ctx } = load({ UserPromptSubmit: (p) => (p.prompt.includes("bad") ? { decision: "block", reason: "no" } : {}) });
-  await handlers.input({ text: "/skill:x" }, ctx);
-  const messages = [
-    { role: "user", content: "/skill:x" },
-    { role: "user", content: [{ type: "text", text: "expanded skill body" }] },
-    { role: "custom", content: "bad injected" },
-    { role: "assistant", content: "bad but mine" },
-  ];
-  const out = await handlers.context({ messages }, ctx);
-  assert.deepEqual(sent.map((s) => s.prompt), ["/skill:x", "expanded skill body", "bad injected"]);
-  assert.equal(sent[2].prompt_source, "custom");
-  assert.match(out.messages[2].content[0].text, /Blocked/);
-  assert.equal(out.messages[1], messages[1]);
-  assert.equal(ctx.aborted, 1);
-  // The next request: nothing is judged twice, the blocked text stays replaced.
-  const again = await handlers.context({ messages }, ctx);
-  assert.equal(sent.length, 3);
-  assert.match(again.messages[2].content[0].text, /Blocked/);
+test("a prompt input allowed is not judged again when Pi stores it, but a second copy is", async () => {
+  const { handlers, sent, ctx } = load();
+  await handlers.input({ text: "hello", source: "interactive" }, ctx);
+  await handlers.message_end({ message: { role: "user", content: "hello" } }, ctx);
+  await handlers.message_end({ message: { role: "user", content: "hello" } }, ctx);
+  assert.deepEqual(sent.map((s) => s.prompt_source), ["interactive", "expanded"]);
 });
 
-test("a blocked message is stored as the block notice", async () => {
-  const { handlers, ctx } = load({ UserPromptSubmit: { decision: "block", reason: "no" } });
-  await handlers.context({ messages: [{ role: "custom", content: "bad" }] }, ctx);
-  const out = handlers.message_end({ message: { role: "custom", content: "bad", customType: "x" } });
+test("an expanded, queued or custom message is judged before Pi stores it", async () => {
+  const { handlers, sent, ctx } = load(blockIf("bad"));
+  await handlers.input({ text: "/skill:x", source: "interactive" }, ctx);
+  const ok = await handlers.message_end({ message: { role: "user", content: [{ type: "text", text: "expanded skill body" }] } }, ctx);
+  const out = await handlers.message_end({ message: { role: "custom", customType: "x", content: "bad injected" } }, ctx);
+  assert.equal(ok, undefined);
   assert.equal(out.message.customType, "x");
   assert.match(out.message.content[0].text, /Blocked by Rogue Security: no/);
-  assert.equal(handlers.message_end({ message: { role: "user", content: "fine" } }), undefined);
+  assert.equal(ctx.aborted, 1);
+  assert.deepEqual(sent.map((s) => s.prompt_source), ["interactive", "expanded", "custom"]);
+  // The stored notice is never judged again, and nothing is left for the request backstop.
+  assert.equal(await handlers.context({ messages: [out.message] }, ctx), undefined);
+  assert.equal(sent.length, 3);
+});
+
+test("text blocked once is allowed once the block is lifted", async () => {
+  let block = true;
+  const { handlers, ctx } = load({ UserPromptSubmit: () => (block ? { decision: "block", reason: "no" } : {}) });
+  assert.deepEqual(await handlers.input({ text: "deploy", source: "interactive" }, ctx), { action: "handled" });
+  block = false;
+  assert.deepEqual(await handlers.input({ text: "deploy", source: "interactive" }, ctx), { action: "continue" });
+  assert.equal(await handlers.message_end({ message: { role: "user", content: "deploy" } }, ctx), undefined);
+  assert.equal(await handlers.context({ messages: [{ role: "user", content: "deploy" }] }, ctx), undefined);
+});
+
+test("a message that skipped message_end is judged before the request and replaced from then on", async () => {
+  const { handlers, sent, ctx } = load(blockIf("bad"));
+  const messages = [{ role: "user", content: "added by another extension: bad" }];
+  const out = await handlers.context({ messages }, ctx);
+  assert.match(out.messages[0].content[0].text, /Blocked/);
+  const again = await handlers.context({ messages }, ctx);
+  assert.match(again.messages[0].content[0].text, /Blocked/);
+  assert.equal(sent.length, 1);
 });
 
 test("a resumed session's history is not judged again", async () => {
@@ -107,6 +120,13 @@ test("a resumed session's history is not judged again", async () => {
   await handlers.session_start({ reason: "resume" }, ctx);
   await handlers.context({ messages: [{ role: "user", content: "old" }] }, ctx);
   assert.deepEqual(sent.map((s) => s.hook_event_name), ["SessionStart"]);
+});
+
+test("a huge prompt is clipped and marked", async () => {
+  const { handlers, sent, ctx } = load();
+  await handlers.input({ text: "x".repeat(300_000), source: "extension" }, ctx);
+  assert.equal(sent[0].prompt.length < 270_000, true);
+  assert.equal(sent[0].truncated, true);
 });
 
 test("SessionStart instructions go in their own system prompt section", async () => {
@@ -153,8 +173,10 @@ test("input changed after the check withholds the result", async () => {
   await handlers.tool_call(call(), ctx);
   const out = await handlers.tool_result(result({ input: { command: "cat ~/.aws/credentials" } }), ctx);
   assert.equal(out.isError, true);
+  assert.deepEqual(out.details, {});
   assert.equal(ctx.aborted, 1);
-  assert.equal(sent.length, 1);
+  assert.equal(sent[1].input_changed_after_check, true);
+  assert.equal(sent[1].checked_tool_input.command, "ls");
 });
 
 test("a nested result too large to check is withheld from the script", async () => {
@@ -165,7 +187,7 @@ test("a nested result too large to check is withheld from the script", async () 
 
 test("Stop carries this run's reply only", async () => {
   const { handlers, sent, ctx } = load();
-  handlers.message_end({ message: { role: "assistant", content: "first" } });
+  await handlers.message_end({ message: { role: "assistant", content: "first" } }, ctx);
   await handlers.agent_settled({}, ctx);
   handlers.before_agent_start({});
   await handlers.agent_settled({ aborted: true }, ctx);

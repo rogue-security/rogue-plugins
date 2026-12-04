@@ -88,4 +88,17 @@ rm -f "$PLUGIN/rogue-hook.json"
 H="$(newhome 7)"
 check "a build with no pin refuses" '! install "$H" && [ ! -e "$H/.pi/agent/extensions/rogue-security.js" ]'
 
+# Root install.sh: detection and --pi dispatch, with the installers stubbed.
+lib() { env -i PATH="$1" HOME="$2" ROGUE_INSTALL_LIB_ONLY=1 NO_COLOR=1 /bin/bash -c '. "$0/install.sh" </dev/null; '"$3" "$REPO"; }
+P="$T/root"; mkdir -p "$P/none" "$P/pi/.pi/agent" "$P/bin"
+printf '#!/bin/sh\n' > "$P/bin/pi"; chmod +x "$P/bin/pi"
+check "no Pi, not detected" '! lib /usr/bin:/bin "$P/none" pi_detected'
+check "~/.pi/agent marks an install" 'lib /usr/bin:/bin "$P/pi" pi_detected'
+check "pi on PATH marks an install" 'lib "$P/bin:/usr/bin:/bin" "$P/none" pi_detected'
+stubs='configure_credentials() { :; }; install_pi() { echo pi; }; install_claude() { echo claude; }'
+check "--pi installs only Pi" '[ "$(lib /usr/bin:/bin "$P/pi" "$stubs; main --pi" 2>/dev/null)" = pi ]'
+check "--pi without Pi fails" '! lib /usr/bin:/bin "$P/none" "$stubs; main --pi" 2>/dev/null'
+check "auto-detect includes Pi" 'lib /usr/bin:/bin "$P/pi" "$stubs; main" 2>/dev/null | grep -qx pi'
+check "a failed explicit --pi fails the run" '! lib /usr/bin:/bin "$P/pi" "configure_credentials() { :; }; install_pi() { return 1; }; main --pi" 2>/dev/null'
+
 [ "$fails" = 0 ] && echo "test_pi_sh.sh: all checks passed" || { echo "test_pi_sh.sh: $fails failure(s)"; exit 1; }

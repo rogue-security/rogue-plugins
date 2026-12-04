@@ -21,7 +21,7 @@ $Source = Split-Path -Parent $PSScriptRoot
 function Get-Sha256([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
 function Get-BridgeVersion {
     if (-not (Test-Path -LiteralPath $Bin -PathType Leaf)) { return $null }
-    if ((Get-Item -LiteralPath $Bin).LinkType) { return $null }
+    if ((Get-Item -LiteralPath $Bin).LinkType -or (Get-Item -LiteralPath $BinDir).LinkType) { return $null }
     $out = & $Bin --version 2>$null
     if ($LASTEXITCODE -eq 0 -and "$out" -match '^rogue-hook (\d+\.\d+\.\d+)$') { return [version]$Matches[1] }
     return $null
@@ -50,22 +50,7 @@ function Install-Bridge {
     $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { 'arm64' } else { 'amd64' }
     $want = $pin.sha256."windows-$arch"
     if (-not $want) { throw "rogue-hook.json pins no sha256 for windows-$arch" }
-    # The same credentials the bridge reads: the first trusted file holding a key.
-    $key = $env:ROGUE_API_KEY; $base = $env:ROGUE_BASE_URL
-    if (-not $key) {
-        . (Join-Path $PSScriptRoot 'env-file.ps1')
-        foreach ($f in 'C:\ProgramData\rogue\env', (Join-Path $UserHome '.rogue-env')) {
-            if (-not (Test-RogueEnvFileHasKey $f)) { continue }
-            foreach ($line in @(Read-RogueEnvFile $f)) {
-                if ($line -match '^\s*(?:export\s+)?(ROGUE_API_KEY|ROGUE_BASE_URL)=["'']?([^"''\s]+)') {
-                    if ($Matches[1] -eq 'ROGUE_API_KEY') { $key = $Matches[2] } elseif (-not $base) { $base = $Matches[2] }
-                }
-            }
-            if ($key) { break }
-        }
-    }
-    if (-not $key) { throw 'No ROGUE_API_KEY: run the Rogue installer with -ApiKey, or set it in %USERPROFILE%\.rogue-env.' }
-    if (-not $base) { $base = 'https://api.rogue.security' }
+    $key = $script:Key; $base = $script:Base
     $uri = "$($base.TrimEnd('/'))/api/v1/hooks/download?version=$($pin.version)&os=windows&arch=$arch"
     try {
         $answer = Invoke-RestMethod -Uri $uri -Headers @{ 'x-rogue-api-key' = $key } -TimeoutSec 30 -UseBasicParsing
@@ -86,14 +71,41 @@ function Install-Bridge {
         $got = Get-Sha256 $tmp
         if ($got -ne $want) { throw "rogue-hook sha256 mismatch: got $got, pinned $want." }
         if ("$(& $tmp --version 2>$null)" -ne "rogue-hook $($pin.version)") { throw 'The downloaded rogue-hook does not run on this machine.' }
-        # A running bridge can be renamed away but not overwritten.
-        if (Test-Path -LiteralPath $Bin) { Move-Item -LiteralPath $Bin -Destination (Join-Path $updates "rogue-hook.old.$PID.exe") -Force }
-        Move-Item -LiteralPath $tmp -Destination $Bin -Force
+        # A running bridge can be renamed away but not overwritten; other agents keep it if the swap fails.
+        $old = Join-Path $updates "rogue-hook.old.$PID.exe"
+        if (Test-Path -LiteralPath $Bin) { Move-Item -LiteralPath $Bin -Destination $old -Force }
+        try {
+            Move-Item -LiteralPath $tmp -Destination $Bin -Force
+        } catch {
+            if ((Test-Path -LiteralPath $old) -and -not (Test-Path -LiteralPath $Bin)) { Move-Item -LiteralPath $old -Destination $Bin -Force }
+            throw
+        }
+        # A copy still running stays until it exits; the next install removes it.
+        Get-ChildItem -LiteralPath $updates -Filter 'rogue-hook.old.*.exe' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
     } finally {
         Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
     }
 }
 
+# The bridge's own order: the first trusted file holding a key, else the environment. Without a
+# key the bridge answers nothing, so Pi would look protected and not be.
+. (Join-Path $PSScriptRoot 'env-file.ps1')
+$Key = $null; $Base = $null
+$systemEnv = if ($env:ROGUE_TEST_SYSTEM_ENV_FILE) { $env:ROGUE_TEST_SYSTEM_ENV_FILE } else { 'C:\ProgramData\rogue\env' }
+foreach ($f in $systemEnv, (Join-Path $UserHome '.rogue-env')) {
+    if (-not (Test-RogueEnvFileHasKey $f)) { continue }
+    $lines = @(Read-RogueEnvFile $f)
+    foreach ($line in $lines) {
+        if ($line -match '^\s*(?:export\s+)?(ROGUE_API_KEY|ROGUE_BASE_URL)=["'']?([^"''\s]+)') {
+            if ($Matches[1] -eq 'ROGUE_API_KEY') { $Key = $Matches[2] } else { $Base = $Matches[2] }
+        }
+    }
+    if ($Key) { break }
+    $Base = $null
+}
+if (-not $Key) { $Key = $env:ROGUE_API_KEY }
+if (-not $Base) { $Base = if ($env:ROGUE_BASE_URL) { $env:ROGUE_BASE_URL } else { 'https://api.rogue.security' } }
+if (-not $Key) { throw 'No ROGUE_API_KEY: run the Rogue installer with -ApiKey, or set it in %USERPROFILE%\.rogue-env.' }
 # A bridge that already knows Pi stays: it updates itself.
 if (-not (Test-UsableBridge)) { Install-Bridge }
 if (-not (Test-UsableBridge)) { throw "rogue-hook at $Bin is not usable: it must be $MinBridge or newer." }

@@ -40,9 +40,19 @@ bridge_version() { [ -f "$BIN" ] && [ ! -L "$BIN" ] && "$BIN" --version 2>/dev/n
 at_least() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t . -k1,1n -k2,2n -k3,3n | head -n 1)" = "$2" ]; }
 # The extension trusts the bridge only when it and its folder are the user's and nobody else can write them.
 owned() { [ -O "$1" ] && [ "$(( 0$(stat -Lc '%a' "$1" 2>/dev/null || stat -Lf '%Lp' "$1") & 022 ))" = 0 ]; }
+# Trust before running it: a regular file, no symlinks, nobody else can write it or its folders.
 usable_bridge() {
   local v
-  v="$(bridge_version)" && [ -n "$v" ] && at_least "$v" "$MIN_BRIDGE" && owned "$BIN" && owned "$(dirname "$BIN")"
+  [ -f "$BIN" ] && [ ! -L "$BIN" ] && [ ! -L "$HOME/.rogue/bin" ] && owned "$HOME/.rogue" && owned "$HOME/.rogue/bin" && owned "$BIN" || return 1
+  v="$(bridge_version)" && [ -n "$v" ] && at_least "$v" "$MIN_BRIDGE"
+}
+# The bridge's own order: the first trusted file holding a key, else the environment.
+load_credentials() {
+  local f
+  . "$SOURCE/scripts/env-file.sh"
+  for f in "${ROGUE_TEST_SYSTEM_ENV_FILE:-/etc/rogue/env}" "$HOME/.rogue-env"; do
+    if rogue_env_is_trusted "$f" && rogue_env_has_key "$f"; then . "$f"; return 0; fi
+  done
 }
 
 if [ "$MODE" = --status ]; then
@@ -83,17 +93,6 @@ install_bridge() {
   esac
   want="$(sed -n "s/^[[:space:]]*\"$platform\"[[:space:]]*:[[:space:]]*\"\([0-9a-f]*\)\".*/\1/p" "$SOURCE/rogue-hook.json" | head -n 1)"
   [ -n "$want" ] || die "rogue-hook.json pins no sha256 for $platform"
-  # The same credentials the bridge reads: the first trusted file holding a key.
-  # A base URL given to the installer wins over the file's.
-  if [ -z "${ROGUE_API_KEY:-}" ]; then
-    local given="${ROGUE_BASE_URL:-}"
-    . "$SOURCE/scripts/env-file.sh"
-    for f in "${ROGUE_TEST_SYSTEM_ENV_FILE:-/etc/rogue/env}" "$HOME/.rogue-env"; do
-      if rogue_env_is_trusted "$f" && rogue_env_has_key "$f"; then . "$f"; break; fi
-    done
-    [ -z "$given" ] || ROGUE_BASE_URL="$given"
-  fi
-  [ -n "${ROGUE_API_KEY:-}" ] || die "No ROGUE_API_KEY: run the Rogue installer with --api-key, or set it in ~/.rogue-env."
   command -v curl >/dev/null 2>&1 || die "curl is required."
   base="${ROGUE_BASE_URL:-https://api.rogue.security}"
   answer="$(curl -sS --max-time 30 -w ' %{http_code}' -H "x-rogue-api-key: $ROGUE_API_KEY" \
@@ -121,6 +120,9 @@ install_bridge() {
   mv -f "$tmp" "$BIN" 2>/dev/null || [ "$(sha256 "$BIN")" = "$want" ] || die "Cannot install $BIN."
 }
 
+# Without a key the bridge answers nothing, so Pi would look protected and not be.
+load_credentials
+[ -n "${ROGUE_API_KEY:-}" ] || die "No ROGUE_API_KEY: run the Rogue installer with --api-key, or set it in ~/.rogue-env."
 # A bridge that already knows Pi stays: it updates itself.
 usable_bridge || install_bridge
 usable_bridge || die "rogue-hook at $BIN is not usable: it must be $MIN_BRIDGE or newer, yours, and not writable by others."

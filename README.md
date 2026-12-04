@@ -31,7 +31,7 @@ The one installer detects every supported coding agent and installs the matching
 Rogue plugin into each — **Claude Code**, **OpenAI Codex**, **Cursor**,
 **Gemini CLI**, **GitHub Copilot CLI**, **Google Antigravity**, **Kiro**,
 **Snowflake Cortex Code** (CLI on macOS, Linux and Windows; Desktop on macOS and Windows), and
-the **Grok CLI** (`grok`, the Grok Build TUI) —
+the **Grok CLI** (`grok`, the Grok Build TUI), and **Pi** (pi.dev) —
 writing the shared `~/.rogue-env` (`%USERPROFILE%\.rogue-env` on
 Windows) once. On a machine whose `/etc/rogue/env` (`C:\ProgramData\rogue\env`)
 already holds `ROGUE_API_KEY` it prompts for nothing and writes no user file:
@@ -56,8 +56,8 @@ configures a `Rogue Security` status badge below the Claude prompt
 On macOS, Linux, and WSL, `install.sh` requires Node.js to merge Kiro CLI 2.x agent hooks. Without Node.js, the installer skips those hooks and CLI 2.x sessions are not covered. Install Node.js and re-run the installer. The Windows `install.ps1` merge uses PowerShell and does not require Node.js.
 
 To target specific agents instead of all detected ones, pass `--claude`, `--codex`,
-`--cursor`, `--gemini`, `--copilot`, `--antigravity`, `--kiro`, `--cortex` and/or `--grok-build` (PowerShell:
-`-Claude` / `-Codex` / `-Cursor` / `-Gemini` / `-Copilot` / `-Antigravity` / `-Kiro` / `-Cortex` / `-GrokBuild`):
+`--cursor`, `--gemini`, `--copilot`, `--antigravity`, `--kiro`, `--cortex`, `--grok-build` and/or `--pi` (PowerShell:
+`-Claude` / `-Codex` / `-Cursor` / `-Gemini` / `-Copilot` / `-Antigravity` / `-Kiro` / `-Cortex` / `-GrokBuild` / `-Pi`):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/qualifire-dev/rogue-plugins/main/install.sh | bash -s -- --cursor
@@ -188,6 +188,12 @@ The per-user install copies the bridge to `$GROK_HOME/rogue-security` (default `
 On macOS and Linux, an MDM can run `sudo bash install.sh --managed --grok-build` instead. That command copies the bridge to `/Library/Rogue/grok-bridge` (`/opt/rogue/grok-bridge` on Linux) and writes the hooks into `/etc/grok/managed_config.toml`. Grok runs those hooks before folder trust and under `allow_managed_hooks_only`, and users cannot disable them. The installer writes that file only when it is absent or already Rogue's (its first line is Rogue's marker comment). If the file belongs to someone else, the installer leaves it unchanged, prints the `[[hooks.<Event>]]` entries to merge, and exits non-zero. The managed hooks read only the root-owned `/etc/rogue/env`, never a key in the bridge folder or the user's environment. A per-user bridge stands down while the managed file is Rogue's or holds Rogue's merged hooks, so each event is reported once. Uninstall with `sudo bash /Library/Rogue/grok-bridge/scripts/install.sh --managed --uninstall` (`/opt/rogue/grok-bridge` on Linux). Windows has no root-owned Grok layer, so it uses the per-user install only.
 
 Grok uses Claude Code's hook protocol, so events go to `/api/v1/hooks/grok_build` with agent `grok_build_cli`. The bridge registers `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Stop`, `SubagentStart` and `SubagentStop`. Grok has no `PermissionRequest`, and it cuts `SessionEnd` hooks short, so neither is registered. Grok also fires `Stop` at session shutdown; the bridge answers those locally and posts a `Stop` only when its `reason` is `end_turn` or absent. Each hook has a 15-second Grok timeout; the bridge's request stops after 12 seconds (10 seconds in the PowerShell bridge) and fails open on errors and on responses that are not JSON objects. Grok also runs Claude Code settings hooks, Claude plugin hooks and Cursor `hooks.json` matcher groups, so Rogue's Claude and Cursor bridges stand down when `GROK_HOOK_EVENT` is set and Rogue's Grok hooks are installed (`rogue-security.json` in the Grok hooks folder, or Rogue's entries in `/etc/grok/managed_config.toml`). Managed Claude and Cursor hooks (`ROGUE_HOOK_SOURCE=managed`) never stand down. Grok CLI 1.0.98 was verified on macOS with a mock model: the bridge relayed events, a tool-call deny blocked the shell command, and Claude and Cursor hooks did not post. Logs are stored in `~/.rogue/logs/grok_build.log` and shipped through the existing hook-log transport. Grok Build desktop is Cursor renamed and keeps using the Cursor plugin.
+
+## Pi
+
+Pi has no hook config, so Rogue ships a Pi extension, `rogue-security.js`, that sends each Pi event to the native bridge `~/.rogue/bin/rogue-hook` and applies Rogue's answer. Install with `bash install.sh --pi` or `powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Pi` (WSL: the Linux command inside the distro) after publishing the `rogue-plugin-pi.tar.gz` asset; from a checkout, `bash plugins/pi/scripts/install.sh` installs the local bundle. The installer detects Pi by `$PI_CODING_AGENT_DIR` or `~/.pi/agent`, or `pi` on PATH. It needs a Rogue API key and an organization with the rogue-hook binary turned on. It keeps a bridge at 0.3.0 or newer, otherwise downloads the version pinned in `plugins/pi/rogue-hook.json` through the Rogue API and checks its sha256, then writes `~/.rogue/plugins/pi/plugin.json` and, last, the extension into `<agent dir>/extensions/rogue-security.js`, where the agent dir is `$PI_CODING_AGENT_DIR` (`~` expanded) or `~/.pi/agent`. Check it with `bash plugins/pi/scripts/install.sh --status`; `--uninstall` removes the extension and `~/.rogue/plugins/pi` and keeps the shared bridge and credentials.
+
+The extension sends `SessionStart`, `UserPromptSubmit` (typed prompts at `input`, and every expanded, queued or extension-sent message before Pi stores it), `PreToolUse`, `PostToolUse` (errors included), `Stop`, `PreCompact`, `PostCompact` and `SessionEnd` to `/api/v1/hooks/pi` with agent `pi_coding_agent`, and enforces denies, prompt blocks, steers, kills and agent instructions. It fails open, with one notice per session, when the bridge is missing, older than 0.3.0, not the user's, slow or unreadable. Pi 1.2.0 or newer is required. Logs go to `~/.rogue/logs/pi.log`.
 
 ## Grok Bot
 
