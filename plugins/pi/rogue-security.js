@@ -1,0 +1,494 @@
+// Rogue Security for Pi (pi.dev). Pi has no hook config, so this extension is the hook: it sends
+// each Pi event to the native bridge, ~/.rogue/bin/rogue-hook, in Claude's hook shape with Pi's
+// own tool names, and applies the Claude-shaped answer. Installed by `install.sh --pi` as
+// <agentDir>/extensions/rogue-security.js; do not edit, the installer checks its hash.
+//
+// Every handler fails open (allows) when the bridge is missing, untrusted, slow or unreadable, as
+// Rogue's other bridges do, and never throws: Pi treats a thrown tool_call handler as a block.
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { lstatSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
+
+const BLOCKING_MS = 15_000;
+const AUDIT_MS = 5_000;
+const SHUTDOWN_MS = 3_000;
+const MAX_FIELD = 256 * 1024;
+const MAX_STDOUT = 1024 * 1024;
+const BLOCKED = "Blocked by Rogue Security";
+
+export default function rogueSecurity(pi, deps = {}) {
+  const run = deps.run ?? runHook;
+  // Per session: the instructions Rogue sent on SessionStart, the last reply text for Stop, hashes
+  // of user messages already checked or blocked, and tool inputs as they were checked.
+  let session = freshSession();
+  let warned = new Set();
+  let piVersion = deps.version;
+
+  function freshSession() {
+    return {
+      instructions: "",
+      lastReply: "",
+      checked: new Set(),
+      blocked: new Map(),
+      inputs: new Map(),
+      steers: new Map(),
+    };
+  }
+
+  function notify(ctx, text, level = "warning") {
+    try {
+      if (ctx?.hasUI) ctx.ui.notify(text, level);
+      else process.stderr.write(`[rogue] ${text}\n`);
+    } catch {
+      // A notice is best effort; the decision stands without it.
+    }
+  }
+
+  function warnOnce(ctx, key, text) {
+    if (warned.has(key)) return;
+    warned.add(key);
+    notify(ctx, text);
+  }
+
+  function common(ctx) {
+    const sm = ctx?.sessionManager;
+    return {
+      session_id: safe(() => sm.getSessionId()),
+      transcript_path: safe(() => sm.getSessionFile()),
+      cwd: ctx?.cwd,
+      model: ctx?.model?.id,
+      model_provider: ctx?.model?.provider,
+      pi_version: piVersion,
+    };
+  }
+
+  // Sends one event; resolves to the parsed answer, or {} when the bridge did not answer.
+  async function send(ctx, event, fields, ms) {
+    const payload = { hook_event_name: event, ...common(ctx), ...fields };
+    const res = await run(event, JSON.stringify(payload), ms, ctx?.signal);
+    if (res.warning) warnOnce(ctx, res.warning, res.warning);
+    return res.answer ?? {};
+  }
+
+  function killed(ctx, answer) {
+    if (answer?.continue !== false) return null;
+    const reason = answer.stopReason || BLOCKED;
+    notify(ctx, reason, "error");
+    safe(() => ctx.abort());
+    return reason;
+  }
+
+  pi.on("session_start", async (event, ctx) => {
+    try {
+      session = freshSession();
+      // Pi resolves its own package for extensions; a test or another host may not have it.
+      piVersion ??= await import("@earendil-works/pi-coding-agent").then((m) => m.VERSION).catch(() => undefined);
+      // A resumed or forked session's history was judged when it was written.
+      for (const entry of safe(() => ctx.sessionManager.getBranch()) ?? []) {
+        if (entry?.type === "message") session.checked.add(hash(messageText(entry.message)));
+      }
+      const old = await (deps.bridgeVersion ?? bridgeVersion)();
+      if (old) warnOnce(ctx, old, old);
+      const answer = await send(ctx, "SessionStart", { source: event.reason }, BLOCKING_MS);
+      const context = answer?.hookSpecificOutput?.additionalContext;
+      if (typeof context === "string") session.instructions = context;
+      if (typeof answer.systemMessage === "string") notify(ctx, answer.systemMessage);
+      killed(ctx, answer);
+    } catch {
+      // fail open
+    }
+  });
+
+  // The early gate: a denied prompt never starts a run. Extension commands never reach `input`.
+  pi.on("input", async (event, ctx) => {
+    try {
+      const text = typeof event.text === "string" ? event.text : "";
+      const answer = await send(
+        ctx,
+        "UserPromptSubmit",
+        {
+          prompt: text,
+          prompt_source: event.source,
+          streaming_behavior: event.streamingBehavior,
+          image_count: event.images?.length ?? 0,
+        },
+        BLOCKING_MS,
+      );
+      const reason = blockReason(answer) ?? killed(ctx, answer);
+      if (reason) {
+        if (answer.continue !== false) notify(ctx, reason, "error");
+        session.blocked.set(hash(text), reason);
+        return { action: "handled" };
+      }
+      session.checked.add(hash(text));
+    } catch {
+      // fail open
+    }
+    return { action: "continue" };
+  });
+
+  // The last gate, before every model request: any user or custom message not judged yet (an
+  // expanded /template or /skill, a queued steer, a message another extension sent or injected) is
+  // judged here, and blocked text is replaced in every later request so it is never sent.
+  pi.on("context", async (event, ctx) => {
+    try {
+      const messages = Array.isArray(event.messages) ? event.messages : [];
+      for (const m of messages) {
+        if (m?.role !== "user" && m?.role !== "custom") continue;
+        const text = messageText(m);
+        const key = hash(text);
+        if (session.checked.has(key) || session.blocked.has(key)) continue;
+        session.checked.add(key);
+        const answer = await send(
+          ctx,
+          "UserPromptSubmit",
+          { prompt: text, prompt_source: m.role === "custom" ? "custom" : "expanded", image_count: imageCount(m) },
+          BLOCKING_MS,
+        );
+        const reason = blockReason(answer) ?? killed(ctx, answer);
+        if (reason) {
+          if (answer.continue !== false) notify(ctx, reason, "error");
+          session.blocked.set(key, reason);
+          safe(() => ctx.abort());
+        }
+      }
+      if (session.blocked.size === 0) return undefined;
+      let changed = false;
+      const out = messages.map((m) => {
+        if (m?.role !== "user" && m?.role !== "custom") return m;
+        const reason = session.blocked.get(hash(messageText(m)));
+        if (!reason) return m;
+        changed = true;
+        return { ...m, content: [{ type: "text", text: `[${BLOCKED}: ${reason}]` }] };
+      });
+      return changed ? { messages: out } : undefined;
+    } catch {
+      return undefined;
+    }
+  });
+
+  // Agent instructions ride in their own system-prompt section, so the rest of the prompt and its
+  // cache stay as they are.
+  pi.on("before_agent_start", (event) => {
+    session.lastReply = "";
+    try {
+      const sections = event?.systemPromptOptions?.sections;
+      if (!session.instructions) {
+        if (sections) delete sections.rogue_security;
+        return undefined;
+      }
+      if (sections) {
+        sections.rogue_security = session.instructions;
+        return undefined;
+      }
+      return { systemPrompt: `${event.systemPrompt}\n\n${session.instructions}` };
+    } catch {
+      return undefined;
+    }
+  });
+
+  pi.on("tool_call", async (event, ctx) => {
+    try {
+      session.inputs.set(event.toolCallId, JSON.stringify(event.input ?? {}));
+      const input = checkedInput(event, safe(() => pi.getSettings()));
+      const answer = await send(
+        ctx,
+        "PreToolUse",
+        {
+          tool_name: event.toolName,
+          tool_input: input,
+          tool_use_id: event.toolCallId,
+          parent_tool_use_id: event.parentToolCallId,
+          ...mcpServer(event.toolName, input),
+        },
+        BLOCKING_MS,
+      );
+      const stop = killed(ctx, answer);
+      if (stop) return { block: true, reason: stop, terminate: true };
+      // Esc while Rogue was checking: the tool never runs unjudged.
+      if (ctx?.signal?.aborted) return { block: true, reason: "Aborted" };
+      const out = answer?.hookSpecificOutput;
+      if (out?.permissionDecision === "deny") {
+        return { block: true, reason: out.permissionDecisionReason || BLOCKED };
+      }
+    } catch {
+      // fail open
+    }
+    return undefined;
+  });
+
+  pi.on("tool_result", async (event, ctx) => {
+    try {
+      const checked = session.inputs.get(event.toolCallId);
+      session.inputs.delete(event.toolCallId);
+      const queued = session.steers.get(event.toolCallId) ?? [];
+      session.steers.delete(event.toolCallId);
+      // Another extension changed the input after Rogue judged it: the tool ran unjudged, so its
+      // output is withheld and the run stops.
+      if (checked !== undefined && checked !== JSON.stringify(event.input ?? {})) {
+        const reason = "the tool input changed after Rogue checked it";
+        notify(ctx, `${BLOCKED}: ${reason}`, "error");
+        safe(() => ctx.abort());
+        return withheld(reason);
+      }
+      const response = toolResponse(event);
+      // Errors go as PostToolUse too: an error result can still carry data the model or a script reads.
+      const answer = await send(
+        ctx,
+        "PostToolUse",
+        {
+          tool_name: event.toolName,
+          tool_input: event.input ?? {},
+          tool_use_id: event.toolCallId,
+          parent_tool_use_id: event.parentToolCallId,
+          ...mcpServer(event.toolName, event.input ?? {}),
+          tool_response: { ...response, is_error: Boolean(event.isError) },
+        },
+        BLOCKING_MS,
+      );
+      // A block withholds the output from the model and from a calling script, and stops the run.
+      const stop = killed(ctx, answer);
+      if (stop) return withheld(stop);
+      // A script reads a nested result whole; past the cap Rogue did not see all of it.
+      if (event.parentToolCallId && response.truncated) return withheld("the tool output is too large to check");
+      const steers = [...queued];
+      if (answer?.decision === "block" && typeof answer.reason === "string") steers.push(answer.reason);
+      if (steers.length === 0) return undefined;
+      // A nested call's script reads its typed result, so the steer waits for the calling tool's result.
+      if (event.parentToolCallId) {
+        const parent = session.steers.get(event.parentToolCallId) ?? [];
+        session.steers.set(event.parentToolCallId, [...parent, ...steers]);
+        return undefined;
+      }
+      // Pi drops structuredContent from a result that replaces content without it.
+      return {
+        content: [...(event.content ?? []), ...steers.map((text) => ({ type: "text", text }))],
+        ...(event.structuredContent !== undefined && { structuredContent: event.structuredContent }),
+      };
+    } catch {
+      // fail open
+    }
+    return undefined;
+  });
+
+  pi.on("message_end", (event) => {
+    const m = event.message;
+    if (m?.role === "assistant") {
+      const text = messageText(m);
+      if (text) session.lastReply = text;
+      return undefined;
+    }
+    // A blocked message Pi still records (a custom message, or a run aborted while starting) is
+    // stored as the block notice, so no later request or resumed session sends it.
+    if (m?.role !== "user" && m?.role !== "custom") return undefined;
+    const reason = session.blocked.get(hash(messageText(m)));
+    return reason ? { message: { ...m, content: [{ type: "text", text: `[${BLOCKED}: ${reason}]` }] } } : undefined;
+  });
+
+  pi.on("agent_settled", async (event, ctx) => {
+    try {
+      const reply = session.lastReply;
+      session.lastReply = "";
+      await send(ctx, "Stop", { last_assistant_message: reply, aborted: Boolean(event.aborted) }, AUDIT_MS);
+    } catch {
+      // fail open
+    }
+  });
+
+  pi.on("session_before_compact", async (event, ctx) => {
+    try {
+      const answer = await send(ctx, "PreCompact", { trigger: event.reason }, AUDIT_MS);
+      if (killed(ctx, answer)) return { cancel: true };
+    } catch {
+      // fail open
+    }
+    return undefined;
+  });
+
+  pi.on("session_compact", async (event, ctx) => {
+    try {
+      await send(ctx, "PostCompact", { trigger: event.reason, summary: clip(event.compactionEntry?.summary ?? "") }, AUDIT_MS);
+    } catch {
+      // fail open
+    }
+  });
+
+  pi.on("session_shutdown", async (event, ctx) => {
+    // A reload keeps the same session running.
+    if (event.reason === "reload") return;
+    try {
+      await send(ctx, "SessionEnd", { reason: event.reason }, SHUTDOWN_MS);
+    } catch {
+      // fail open
+    }
+  });
+}
+
+function blockReason(answer) {
+  if (answer?.decision === "block") return answer.reason || BLOCKED;
+  return null;
+}
+
+function safe(fn) {
+  try {
+    return fn();
+  } catch {
+    return undefined;
+  }
+}
+
+function clip(text) {
+  return text.length > MAX_FIELD ? `${text.slice(0, MAX_FIELD)}…[truncated]` : text;
+}
+
+function hash(text) {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+export function messageText(m) {
+  const c = m?.content;
+  if (typeof c === "string") return c;
+  if (!Array.isArray(c)) return "";
+  return c
+    .filter((b) => b?.type === "text" && typeof b.text === "string")
+    .map((b) => b.text)
+    .join("\n");
+}
+
+const MCP_RESOURCE_TOOLS = new Set(["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"]);
+
+// Pi names MCP tools mcp__<server>__<tool>; its resource tools take the server as an argument.
+function mcpServer(tool, input) {
+  if (MCP_RESOURCE_TOOLS.has(tool) && typeof input?.server === "string") return { mcp_server_name: input.server };
+  return {};
+}
+
+function imageCount(m) {
+  return Array.isArray(m?.content) ? m.content.filter((b) => b?.type === "image").length : 0;
+}
+
+function withheld(reason) {
+  return { content: [{ type: "text", text: `[${BLOCKED}: ${reason}]` }], isError: true };
+}
+
+// Both representations: the model reads content, a calling script reads structuredContent.
+function toolResponse(event) {
+  const text = messageText(event);
+  const structured = event.structuredContent === undefined ? "" : JSON.stringify(event.structuredContent);
+  const truncated = text.length > MAX_FIELD || structured.length > MAX_FIELD;
+  return {
+    text: clip(text || structured),
+    image_count: imageCount(event),
+    ...(structured && text && { structured: clip(structured) }),
+    ...(truncated && { truncated: true }),
+  };
+}
+
+// What a tool really runs: Pi's bash tool prepends the shellCommandPrefix setting after the hooks.
+export function checkedInput(event, settings) {
+  const input = event.input ?? {};
+  const prefix = settings?.shellCommandPrefix;
+  if (event.toolName !== "bash" || typeof prefix !== "string" || !prefix || typeof input.command !== "string") return input;
+  return { ...input, command: `${prefix}\n${input.command}` };
+}
+
+// The bridge at the path every Rogue hook uses. Home comes from the same variables rogue-hook and
+// Pi read: whoever sets them already chooses which extensions Pi loads.
+export function bridgePath(home = homedir(), platform = process.platform) {
+  if (!home || !isAbsolute(home)) return { error: "Rogue Security is off: your home folder is not an absolute path." };
+  const dir = join(home, ".rogue", "bin");
+  const bin = join(dir, platform === "win32" ? "rogue-hook.exe" : "rogue-hook");
+  const uid = typeof process.getuid === "function" ? process.getuid() : null;
+  for (const p of [dir, bin]) {
+    let st;
+    try {
+      st = lstatSync(p);
+    } catch {
+      return { error: "Rogue Security is off: ~/.rogue/bin/rogue-hook is missing. Run the Rogue installer with --pi." };
+    }
+    if (st.isSymbolicLink()) return { error: `Rogue Security is off: ${p} is a symbolic link.` };
+    // Another user who can write the bridge or its folder could answer for Rogue.
+    if (uid !== null && (st.uid !== uid || (st.mode & 0o022) !== 0)) {
+      return { error: `Rogue Security is off: ${p} must be yours and not writable by others.` };
+    }
+  }
+  return { bin, root: join(home, ".rogue", "plugins", "pi") };
+}
+
+// The first rogue-hook that knows Pi. An older one answers {} to every Pi event, which would look
+// like protection.
+export const MIN_BRIDGE = [0, 3, 0];
+
+export function bridgeVersion(bridge = bridgePath()) {
+  if (bridge.error) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    let out = "";
+    let child;
+    try {
+      child = spawn(bridge.bin, ["--version"], { stdio: ["ignore", "pipe", "ignore"], windowsHide: true, shell: false });
+    } catch {
+      return resolve(null);
+    }
+    const timer = setTimeout(() => safe(() => child.kill()), AUDIT_MS);
+    child.on("error", () => resolve(null));
+    child.stdout.on("data", (d) => (out += d));
+    child.on("close", () => {
+      clearTimeout(timer);
+      const v = /(\d+)\.(\d+)\.(\d+)/.exec(out)?.slice(1).map(Number);
+      const i = v ? v.findIndex((n, k) => n !== MIN_BRIDGE[k]) : -1;
+      const older = i >= 0 && v[i] < MIN_BRIDGE[i];
+      resolve(older ? `Rogue Security is off: rogue-hook ${v.join(".")} predates Pi support. Run the Rogue installer with --pi.` : null);
+    });
+  });
+}
+
+// Runs `rogue-hook pi <event>` with the payload on stdin. Never rejects.
+export function runHook(event, payload, ms, signal, bridge = bridgePath()) {
+  if (bridge.error) return Promise.resolve({ answer: {}, warning: bridge.error });
+  return new Promise((resolve) => {
+    let out = "";
+    let done = false;
+    const finish = (res) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      signal?.removeEventListener?.("abort", stop);
+      resolve(res);
+    };
+    let child;
+    try {
+      child = spawn(bridge.bin, ["pi", event], {
+        env: { ...process.env, ROGUE_PLUGIN_ROOT: bridge.root },
+        stdio: ["pipe", "pipe", "ignore"],
+        windowsHide: true,
+        shell: false,
+      });
+    } catch {
+      return resolve({ answer: {}, warning: "Rogue Security is off: rogue-hook did not start." });
+    }
+    const stop = () => {
+      safe(() => child.kill());
+      finish({ answer: {} });
+    };
+    const timer = setTimeout(stop, ms);
+    signal?.addEventListener?.("abort", stop, { once: true });
+    child.on("error", () => finish({ answer: {}, warning: "Rogue Security is off: rogue-hook did not start." }));
+    child.stdout.on("data", (d) => {
+      out += d;
+      if (out.length > MAX_STDOUT) stop();
+    });
+    child.on("close", (code) => {
+      if (code !== 0) return finish({ answer: {}, warning: `Rogue Security is off: rogue-hook exited with ${code}.` });
+      try {
+        const answer = JSON.parse(out || "{}");
+        finish({ answer: answer && typeof answer === "object" && !Array.isArray(answer) ? answer : {} });
+      } catch {
+        finish({ answer: {} });
+      }
+    });
+    child.stdin.on("error", () => {});
+    child.stdin.end(payload);
+  });
+}

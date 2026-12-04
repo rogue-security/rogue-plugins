@@ -1,0 +1,107 @@
+# Rogue Security - Pi (pi.dev) installer for Windows. Same steps as install.sh:
+#   1. the native bridge %USERPROFILE%\.rogue\bin\rogue-hook.exe, from the Rogue API, checked against
+#      rogue-hook.json (kept when it already runs a version with Pi support);
+#   2. %USERPROFILE%\.rogue\plugins\pi\plugin.json, the folder the extension passes as ROGUE_PLUGIN_ROOT;
+#   3. the extension, as <agent dir>\extensions\rogue-security.js. The agent dir is
+#      $env:PI_CODING_AGENT_DIR (~ expanded, as Pi does), else %USERPROFILE%\.pi\agent.
+# A failed step throws; the extension is written last, so Pi never loads it without a bridge.
+param([switch]$Uninstall, [switch]$Status)
+$ErrorActionPreference = 'Stop'
+$MinBridge = [version]'0.3.0'
+$UserHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
+$AgentDir = if ($env:PI_CODING_AGENT_DIR) { $env:PI_CODING_AGENT_DIR } else { [IO.Path]::Combine($UserHome, '.pi', 'agent') }
+if ($AgentDir -eq '~') { $AgentDir = $UserHome } elseif ($AgentDir -match '^~[\\/]') { $AgentDir = Join-Path $UserHome $AgentDir.Substring(2) }
+if (-not [IO.Path]::IsPathRooted($AgentDir)) { throw "PI_CODING_AGENT_DIR must be an absolute path: $AgentDir" }
+$Ext = [IO.Path]::Combine($AgentDir, 'extensions', 'rogue-security.js')
+$Root = [IO.Path]::Combine($UserHome, '.rogue', 'plugins', 'pi')
+$BinDir = [IO.Path]::Combine($UserHome, '.rogue', 'bin')
+$Bin = Join-Path $BinDir 'rogue-hook.exe'
+$Source = Split-Path -Parent $PSScriptRoot
+
+function Get-Sha256([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
+function Get-BridgeVersion {
+    if (-not (Test-Path -LiteralPath $Bin -PathType Leaf)) { return $null }
+    if ((Get-Item -LiteralPath $Bin).LinkType) { return $null }
+    $out = & $Bin --version 2>$null
+    if ($LASTEXITCODE -eq 0 -and "$out" -match '^rogue-hook (\d+\.\d+\.\d+)$') { return [version]$Matches[1] }
+    return $null
+}
+function Test-UsableBridge { $v = Get-BridgeVersion; return [bool]($v -and $v -ge $MinBridge) }
+
+if ($Status) {
+    if (-not (Test-UsableBridge)) { throw "No usable rogue-hook $MinBridge+ at $Bin (found: $(Get-BridgeVersion))." }
+    if (-not (Test-Path -LiteralPath (Join-Path $Root 'plugin.json') -PathType Leaf)) { throw "Missing $Root\plugin.json" }
+    if (-not (Test-Path -LiteralPath $Ext -PathType Leaf)) { throw "Missing $Ext" }
+    if ((Get-Sha256 $Ext) -ne (Get-Sha256 (Join-Path $Root 'rogue-security.js'))) { throw "$Ext was modified; run the installer again." }
+    Write-Output "Pi protection installed: $Ext, rogue-hook $(Get-BridgeVersion). Start a new pi session to verify live traffic."
+    exit 0
+}
+
+if ($Uninstall) {
+    Remove-Item -LiteralPath $Ext -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $Root -Recurse -Force -ErrorAction SilentlyContinue
+    Write-Output "Removed Rogue's Pi extension. $Bin stays: other agents may use it."
+    exit 0
+}
+
+function Install-Bridge {
+    $pin = [IO.File]::ReadAllText((Join-Path $Source 'rogue-hook.json')) | ConvertFrom-Json
+    if (-not $pin.version) { throw 'This Pi plugin build pins no rogue-hook release.' }
+    $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { 'arm64' } else { 'amd64' }
+    $want = $pin.sha256."windows-$arch"
+    if (-not $want) { throw "rogue-hook.json pins no sha256 for windows-$arch" }
+    # The same credentials the bridge reads: the first trusted file holding a key.
+    $key = $env:ROGUE_API_KEY; $base = $env:ROGUE_BASE_URL
+    if (-not $key) {
+        . (Join-Path $PSScriptRoot 'env-file.ps1')
+        foreach ($f in 'C:\ProgramData\rogue\env', (Join-Path $UserHome '.rogue-env')) {
+            if (-not (Test-RogueEnvFileHasKey $f)) { continue }
+            foreach ($line in @(Read-RogueEnvFile $f)) {
+                if ($line -match '^\s*(?:export\s+)?(ROGUE_API_KEY|ROGUE_BASE_URL)=["'']?([^"''\s]+)') {
+                    if ($Matches[1] -eq 'ROGUE_API_KEY') { $key = $Matches[2] } elseif (-not $base) { $base = $Matches[2] }
+                }
+            }
+            if ($key) { break }
+        }
+    }
+    if (-not $key) { throw 'No ROGUE_API_KEY: run the Rogue installer with -ApiKey, or set it in %USERPROFILE%\.rogue-env.' }
+    if (-not $base) { $base = 'https://api.rogue.security' }
+    $uri = "$($base.TrimEnd('/'))/api/v1/hooks/download?version=$($pin.version)&os=windows&arch=$arch"
+    try {
+        $answer = Invoke-RestMethod -Uri $uri -Headers @{ 'x-rogue-api-key' = $key } -TimeoutSec 30 -UseBasicParsing
+    } catch {
+        $code = [int]$_.Exception.Response.StatusCode
+        if ($code -eq 404 -and "$($_.ErrorDetails.Message)" -match 'for this organization') {
+            throw 'Rogue does not serve the rogue-hook binary to your organization yet. Ask Rogue support to turn it on, then retry.'
+        }
+        throw "The rogue-hook download failed ($code): $($_.Exception.Message)"
+    }
+    if (-not $answer.url) { throw 'The Rogue API sent no download URL.' }
+    $updates = [IO.Path]::Combine($UserHome, '.rogue', 'updates')
+    New-Item -ItemType Directory -Force -Path $updates, $BinDir | Out-Null
+    # Staged on the same volume as the bridge, so the move is a rename.
+    $tmp = Join-Path $updates "rogue-hook.pi.$PID.exe"
+    try {
+        Invoke-WebRequest -Uri $answer.url -OutFile $tmp -UseBasicParsing -TimeoutSec 120
+        $got = Get-Sha256 $tmp
+        if ($got -ne $want) { throw "rogue-hook sha256 mismatch: got $got, pinned $want." }
+        if ("$(& $tmp --version 2>$null)" -ne "rogue-hook $($pin.version)") { throw 'The downloaded rogue-hook does not run on this machine.' }
+        # A running bridge can be renamed away but not overwritten.
+        if (Test-Path -LiteralPath $Bin) { Move-Item -LiteralPath $Bin -Destination (Join-Path $updates "rogue-hook.old.$PID.exe") -Force }
+        Move-Item -LiteralPath $tmp -Destination $Bin -Force
+    } finally {
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# A bridge that already knows Pi stays: it updates itself.
+if (-not (Test-UsableBridge)) { Install-Bridge }
+if (-not (Test-UsableBridge)) { throw "rogue-hook at $Bin is not usable: it must be $MinBridge or newer." }
+
+New-Item -ItemType Directory -Force -Path $Root, (Split-Path -Parent $Ext) | Out-Null
+Copy-Item -LiteralPath (Join-Path $Source 'plugin.json'), (Join-Path $Source 'rogue-security.js') -Destination $Root -Force
+# Pi loads every .js in its extensions folder, so the file appears complete, by rename.
+$tmpExt = Join-Path (Split-Path -Parent $Ext) ".rogue-security.js.tmp-$PID"
+Copy-Item -LiteralPath (Join-Path $Source 'rogue-security.js') -Destination $tmpExt -Force
+Move-Item -LiteralPath $tmpExt -Destination $Ext -Force
+Write-Output "Installed Rogue Security for Pi: $Ext (rogue-hook $(Get-BridgeVersion)). Start a new pi session, or /reload in a running one."

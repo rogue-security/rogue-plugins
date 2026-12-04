@@ -220,6 +220,14 @@ cp LICENSE "$GROK_BUILD_STAGE/rogue-plugin-grok-build/"
 tar -czf "$DIST/rogue-plugin-grok-build.tar.gz" -C "$GROK_BUILD_STAGE" rogue-plugin-grok-build
 rm -rf "$GROK_BUILD_STAGE"
 
+# Pi loads one extension file; the archive root is the extension, its installers and the bridge pin.
+PI_STAGE=$(mktemp -d)
+mkdir -p "$PI_STAGE/rogue-plugin-pi"
+cp -R plugins/pi/. "$PI_STAGE/rogue-plugin-pi/"
+cp LICENSE "$PI_STAGE/rogue-plugin-pi/"
+tar -czf "$DIST/rogue-plugin-pi.tar.gz" -C "$PI_STAGE" rogue-plugin-pi
+rm -rf "$PI_STAGE"
+
 # ── Version manifest ────────────────────────────────────────────────────────
 # The backend resolves every surface's "latest version" from THIS file, fetched
 # from /releases/latest/download/versions.json. It is the reason a release name
