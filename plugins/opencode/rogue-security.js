@@ -319,10 +319,12 @@ async function server(input) {
         .join("\n")
       const result = await hooks.prompt(info.sessionID, text)
       if (!result.blocked) return
-      // OpenCode answers the throw with a generic server error, so the TUI also gets the reason as a toast.
-      Promise.resolve()
-        .then(() => client.tui?.showToast?.({ body: { title: "Rogue Security", message: result.reason, variant: "error" } }))
-        .catch(() => {})
+      // OpenCode answers the throw with its own "Unexpected server error" toast; ours follows it so the reason stays on screen.
+      setTimeout(() => {
+        Promise.resolve()
+          .then(() => client.tui?.showToast?.({ body: { title: "Rogue Security", message: result.reason, variant: "error" } }))
+          .catch(() => {})
+      }, 750)
       throw new Error(result.reason)
     },
 
@@ -379,10 +381,11 @@ async function setup(ctx) {
   await ctx.session.hook("prompt", async (event) => {
     const result = await hooks.prompt(event.sessionID, event.prompt?.text ?? "")
     if (!result.blocked) return
-    await Promise.resolve(ctx.session.synthetic({ sessionID: event.sessionID, text: result.reason, resume: false })).catch(
-      (error) => log(`synthetic notice failed: ${error?.message ?? error}`),
-    )
-    throw new Error(result.reason)
+    if (result.killed) throw new Error(result.reason)
+    // A throw here reaches the user as a bare HTTP 500 and V2 has no toast, so the prompt is replaced instead: the
+    // original text and attachments never reach the model or the transcript, and the user sees why.
+    event.prompt.text = `${result.reason}\n\n(Rogue Security withheld the user's prompt. Tell the user it was blocked and why. Do not attempt it.)`
+    for (const key of ["files", "agents", "skills"]) delete event.prompt[key]
   })
 
   await ctx.session.hook("context", async (event) => {

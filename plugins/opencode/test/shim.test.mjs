@@ -138,6 +138,7 @@ describe("V1 server hooks", () => {
     assert.deepEqual(prompt.payload, { session_id: "s1", hook_event_name: "UserPromptSubmit", prompt: "hello", cwd: PROJECT })
     assert.deepEqual([prompt.family, prompt.env.ROGUE_PLUGIN_ROOT], ["opencode", root])
     assert.equal(prompt.self, HOME_BIN)
+    await new Promise((resolve) => setTimeout(resolve, 900))
     assert.deepEqual(seen.toasts, ["Blocked by Rogue Security: no secrets"])
   })
 
@@ -273,14 +274,18 @@ describe("V2 setup hooks", () => {
     assert.equal(await mod.setup(undefined), undefined)
   })
 
-  test("a blocked prompt posts the reason without a turn, then throws", async () => {
+  test("a blocked prompt is replaced by the reason, attachments dropped; a killed one throws", async () => {
     const { mod } = await load()
-    const { ctx, hooks, seen } = v2Context()
+    const { ctx, hooks } = v2Context()
     const cleanup = await mod.setup(ctx)
     rules({ UserPromptSubmit: { decision: "block", reason: "no secrets" } })
-    await assert.rejects(hooks["session.prompt"]({ sessionID: "s1", prompt: { text: "key" } }), /no secrets/)
-    assert.deepEqual(seen.synthetic, [{ sessionID: "s1", text: "Blocked by Rogue Security: no secrets", resume: false }])
+    const event = { sessionID: "s1", prompt: { text: "key", files: [{ path: "creds" }] } }
+    await hooks["session.prompt"](event)
+    assert.match(event.prompt.text, /^Blocked by Rogue Security: no secrets\n\n\(Rogue Security withheld/)
+    assert.equal(event.prompt.files, undefined)
     assert.deepEqual(calls()[1].payload, { session_id: "s1", hook_event_name: "UserPromptSubmit", prompt: "key", cwd: PROJECT })
+    rules({ UserPromptSubmit: { decision: "block", reason: "ended", continue: false } })
+    await assert.rejects(hooks["session.prompt"]({ sessionID: "s1", prompt: { text: "more" } }), /ended/)
     cleanup()
   })
 
