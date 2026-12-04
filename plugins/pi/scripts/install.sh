@@ -58,7 +58,9 @@ usable_bridge() {
 shadowed() {
   local d="$AGENT_DIR/extensions" f line neg ignored=1 listed=2
   # ponytail: needs node to read package.json, as Pi does; without node the manifest is not read.
-  if [ -f "$d/package.json" ] && command -v node >/dev/null 2>&1; then
+  if [ -f "$d/package.json" ] && ! command -v node >/dev/null 2>&1; then
+    echo "Warning: node is not on PATH, so $d/package.json was not checked. If it lists Pi extensions, Pi loads only those." >&2
+  elif [ -f "$d/package.json" ]; then
     # 0: entries that skip Rogue's file, 1: entries that load it, 2: no entries.
     node -e 'const fs = require("fs"), path = require("path"), d = process.argv[1];
       try {

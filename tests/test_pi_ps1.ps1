@@ -56,6 +56,10 @@ try {
     Remove-Item -LiteralPath (Join-Path $Extensions 'package.json') -Force
     Set-Content -LiteralPath (Join-Path $Extensions 'index.ts') -Value ''
     Check 'an index.ts that hides the extension fails the install' { -not (Run @()) }
+    Set-Content -LiteralPath (Join-Path $Extensions 'package.json') -Value '{"pi":{"extensions":"other.js"}}'
+    Check '-Status passes when pi.extensions is not an array' { Run @('-Status') }
+    Set-Content -LiteralPath (Join-Path $Extensions 'package.json') -Value '{"pi":{"extensions":[null,"other.js"]}}'
+    Check '-Status passes when pi.extensions is not all strings' { Run @('-Status') }
     Set-Content -LiteralPath (Join-Path $Extensions 'package.json') -Value '{"pi":{"extensions":["other.js","./rogue-security.js"]}}'
     Check '-Status passes when package.json lists the extension' { Run @('-Status') }
     Remove-Item -LiteralPath (Join-Path $Extensions 'package.json') -Force

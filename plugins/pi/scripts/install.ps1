@@ -31,8 +31,9 @@ function Get-BridgeVersion {
 # that, and the folder's .gitignore, .ignore and .fdignore can leave the file out.
 function Test-Shadowed {
     $d = Split-Path -Parent $Ext
-    try { $entries = @((Get-Content -LiteralPath (Join-Path $d 'package.json') -Raw -ErrorAction Stop | ConvertFrom-Json).pi.extensions) } catch { $entries = @() }
-    if ($entries.Count -and -not ($entries | Where-Object { $_ -isnot [string] })) {
+    try { $entries = (Get-Content -LiteralPath (Join-Path $d 'package.json') -Raw -ErrorAction Stop | ConvertFrom-Json).pi.extensions } catch { $entries = $null }
+    # Pi reads the list only when it is an array of strings.
+    if ($entries -is [array] -and $entries.Count -and -not @($entries | Where-Object { $_ -isnot [string] }).Count) {
         $found = @($entries | ForEach-Object { [IO.Path]::GetFullPath([IO.Path]::Combine($d, $_)) } | Where-Object { Test-Path -LiteralPath $_ })
         if ($found.Count) { return -not ($found -contains [IO.Path]::GetFullPath($Ext)) }
     }
@@ -76,7 +77,7 @@ if ($Uninstall) {
 
 if (Test-Shadowed) { throw $Shadowed }
 # A linked folder would send the download through the link, to a bridge the extension refuses anyway.
-foreach ($dir in (Split-Path -Parent $BinDir), $BinDir) {
+foreach ($dir in (Split-Path -Parent $BinDir), $BinDir, [IO.Path]::Combine($UserHome, '.rogue', 'updates')) {
     if ((Test-Path -LiteralPath $dir) -and (Get-Item -LiteralPath $dir -Force).LinkType) { throw "$dir must be a folder, not a link." }
 }
 
