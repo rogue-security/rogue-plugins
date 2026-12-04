@@ -212,6 +212,14 @@ cp LICENSE "$CORTEX_STAGE/rogue-plugin-cortex/"
 tar -czf "$DIST/rogue-plugin-cortex.tar.gz" -C "$CORTEX_STAGE" rogue-plugin-cortex
 rm -rf "$CORTEX_STAGE"
 
+# The Grok CLI bridge installs itself into $GROK_HOME; the archive root is the bridge bundle.
+GROK_BUILD_STAGE=$(mktemp -d)
+mkdir -p "$GROK_BUILD_STAGE/rogue-plugin-grok-build"
+cp -R plugins/grok-build/. "$GROK_BUILD_STAGE/rogue-plugin-grok-build/"
+cp LICENSE "$GROK_BUILD_STAGE/rogue-plugin-grok-build/"
+tar -czf "$DIST/rogue-plugin-grok-build.tar.gz" -C "$GROK_BUILD_STAGE" rogue-plugin-grok-build
+rm -rf "$GROK_BUILD_STAGE"
+
 # ── Version manifest ────────────────────────────────────────────────────────
 # The backend resolves every surface's "latest version" from THIS file, fetched
 # from /releases/latest/download/versions.json. It is the reason a release name

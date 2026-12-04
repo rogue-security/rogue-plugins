@@ -108,6 +108,9 @@ try {
 
 # Stand down on non-Windows (pwsh on macOS/Linux runs heartbeat.sh instead).
 if ($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows) { exit 0 }
+# Grok runs Claude's hooks too; a Grok session is not a Claude one, and its own plugin reports it.
+# Only when Rogue's Grok hooks are installed to report it, and never for managed hooks: any user can set the variable.
+if ($env:GROK_HOOK_EVENT -and $env:ROGUE_HOOK_SOURCE -ne 'managed' -and (Test-Path -LiteralPath (Join-Path $(if ($env:GROK_HOME) { $env:GROK_HOME } else { Join-Path $HOME '.grok' }) 'hooks/rogue-security.json') -PathType Leaf)) { exit 0 }
 # CLAUDE_CODE_ENTRYPOINT used to `exit 0` right here. It now guards only the beacon
 # POST below, in lockstep with heartbeat.sh: this script also ships the hook log, and
 # the entrypoint decides whether there is a SESSION to report presence for, which is
