@@ -157,6 +157,12 @@ else { Bad 'machine-keyed: updates when nothing opts out' 'reported off' }
 [IO.File]::WriteAllText($userEnv, "export ROGUE_AUTO_UPDATE=0`n", $utf8)
 if (Test-AutoUpdateOff) { Ok 'machine-keyed: .rogue-env ROGUE_AUTO_UPDATE=0 disables the updater' }
 else { Bad 'machine-keyed: .rogue-env ROGUE_AUTO_UPDATE=0 disables the updater' 'reported on' }
+[IO.File]::WriteAllText($userEnv, "export ROGUE_AUTO_UPDATE=0 # paused`n", $utf8)
+if (Test-AutoUpdateOff) { Ok 'machine-keyed: a trailing comment keeps the opt-out' }
+else { Bad 'machine-keyed: a trailing comment keeps the opt-out' 'reported on' }
+[IO.File]::WriteAllText($userEnv, "export ROGUE_AUTO_UPDATE=0`nexport ROGUE_AUTO_UPDATE=1`n", $utf8)
+if (-not (Test-AutoUpdateOff)) { Ok 'machine-keyed: the last .rogue-env assignment wins' }
+else { Bad 'machine-keyed: the last .rogue-env assignment wins' 'reported off' }
 Remove-Item -LiteralPath $userEnv -Force
 [IO.File]::WriteAllText($machine, "export ROGUE_API_KEY=machine-key`nexport ROGUE_AUTO_UPDATE=1`n", $utf8)
 $env:ROGUE_AUTO_UPDATE = '0'
