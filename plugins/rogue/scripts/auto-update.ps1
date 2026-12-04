@@ -124,16 +124,18 @@ function ReadEnvVar {
 
 # The opt-out is the exception to the rule above: ROGUE_AUTO_UPDATE=0 from the process
 # env or a trusted %USERPROFILE%\.rogue-env holds even when an earlier file supplied the key.
+# As when sourced, that file's last assignment wins and may carry a trailing comment.
 function Test-AutoUpdateOff {
     if ((ReadEnvVar 'ROGUE_AUTO_UPDATE') -eq '0' -or $env:ROGUE_AUTO_UPDATE -eq '0') { return $true }
     function Read-RogueEnvFile { param([string]$Path) }
     if ($env:CLAUDE_PLUGIN_ROOT) {
         try { . ([scriptblock]::Create((Get-Content -Raw -LiteralPath (Join-Path $env:CLAUDE_PLUGIN_ROOT 'scripts/env-file.ps1') -ErrorAction Stop))) } catch {}
     }
+    $last = ''
     foreach ($line in (Read-RogueEnvFile (Join-Path $env:USERPROFILE '.rogue-env'))) {
-        if ($line -match '^\s*(?:export\s+)?ROGUE_AUTO_UPDATE=["'']?0["'']?\s*$') { return $true }
+        if ($line -match '^\s*(?:export\s+)?ROGUE_AUTO_UPDATE=') { $last = $line }
     }
-    return $false
+    return $last -match '^\s*(?:export\s+)?ROGUE_AUTO_UPDATE=["'']?0["'']?(?:\s+#.*)?\s*$'
 }
 
 if (Test-AutoUpdateOff) { LogLine 'ROGUE_AUTO_UPDATE=0, skipping'; exit 0 }

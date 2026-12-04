@@ -134,6 +134,12 @@ printf 'export ROGUE_API_KEY=machine-key\n' > "$MACHINE"; chmod 600 "$MACHINE"
 [ "$(RUN_SCRIPT="$COPY/auto-update.sh" USER_ENV='export ROGUE_AUTO_UPDATE=0' run "$(M 1.0.29)")" = skipped ] \
   && ok "machine-keyed: ~/.rogue-env ROGUE_AUTO_UPDATE=0 disables the updater" \
   || bad "machine-keyed: ~/.rogue-env ROGUE_AUTO_UPDATE=0 disables the updater" "installer was fetched"
+[ "$(RUN_SCRIPT="$COPY/auto-update.sh" USER_ENV='export ROGUE_AUTO_UPDATE=0 # paused' run "$(M 1.0.29)")" = skipped ] \
+  && ok "machine-keyed: a trailing comment keeps the opt-out" \
+  || bad "machine-keyed: a trailing comment keeps the opt-out" "installer was fetched"
+[ "$(RUN_SCRIPT="$COPY/auto-update.sh" USER_ENV="$(printf 'export ROGUE_AUTO_UPDATE=0\nexport ROGUE_AUTO_UPDATE=1')" run "$(M 1.0.29)")" = ran ] \
+  && ok "machine-keyed: the last ~/.rogue-env assignment wins" \
+  || bad "machine-keyed: the last ~/.rogue-env assignment wins" "installer was not fetched"
 printf 'export ROGUE_API_KEY=machine-key\nexport ROGUE_AUTO_UPDATE=1\n' > "$MACHINE"
 [ "$(RUN_SCRIPT="$COPY/auto-update.sh" run "$(M 1.0.29)" ROGUE_AUTO_UPDATE=0)" = skipped ] \
   && ok "machine-keyed: process ROGUE_AUTO_UPDATE=0 beats the machine file's 1" \
