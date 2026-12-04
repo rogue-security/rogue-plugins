@@ -4,6 +4,7 @@
 # workflow does (text substitution on the two lines) and loads its helpers through the
 # ROGUE_INSTALL_LIB_ONLY seam. Die is replaced after each load so a stop is recorded
 # instead of ending this process, and Invoke-PluginCli records the marketplace calls.
+# The last section runs whole pinned copies as child processes through the Cursor install.
 
 $ErrorActionPreference = 'Stop'
 $repo = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine((Split-Path -Parent $MyInvocation.MyCommand.Path), '..'))
@@ -87,6 +88,84 @@ Add-AndRefreshMarketplace -Cli 'codex' -RefreshCommand 'upgrade' -Marketplace 'm
 Check 'the marketplace is the bare repo' 'codex plugin marketplace add rogue-security/rogue-plugins' $script:calls[0]
 
 $env:ROGUE_INSTALL_LIB_ONLY = $null
+
+Write-Host '== a pinned install, run whole'
+# Each pinned copy also gets, after its param block, an Invoke-WebRequest that serves the
+# local Cursor archive and a tar that logs each extraction, and runs as a child process.
+$fakes = @'
+$ErrorActionPreference = 'Stop'
+function Invoke-WebRequest { param([string]$Uri, [string]$OutFile) Add-Content -LiteralPath (Join-Path $env:USERPROFILE 'urls') $Uri; Copy-Item -LiteralPath $env:ROGUE_TEST_ARCHIVE -Destination $OutFile }
+$realTar = (Get-Command tar -CommandType Application | Select-Object -First 1).Source
+function tar { Add-Content -LiteralPath (Join-Path $env:USERPROFILE 'tar.log') "$args"; & $realTar @args }
+'@
+function Get-RunnableCopy {
+    param([string]$Release, [string]$Pairs)
+    $file = Get-PinnedCopy $Release $Pairs
+    $text = [System.IO.File]::ReadAllText($file)
+    $at = $text.IndexOf("`$ErrorActionPreference = 'Stop'")
+    [System.IO.File]::WriteAllText($file, $text.Substring(0, $at) + $fakes + $text.Substring($at + "`$ErrorActionPreference = 'Stop'".Length))
+    return $file
+}
+$cursorAsset = 'rogue-plugin-cursor.tar.gz'
+$stage = Join-Path $work 'stage'
+New-Item -ItemType Directory -Path ([System.IO.Path]::Combine($stage, 'cursor', '.cursor-plugin')) -Force | Out-Null
+[System.IO.File]::WriteAllText([System.IO.Path]::Combine($stage, 'cursor', '.cursor-plugin', 'plugin.json'), '{}')
+$cursorArchive = Join-Path $work $cursorAsset
+& tar -czf $cursorArchive -C $stage cursor
+$cursorGood = (Get-FileHash -LiteralPath $cursorArchive -Algorithm SHA256).Hash.ToLowerInvariant()
+$exe = (Get-Process -Id $PID).Path
+$onWindows = $env:OS -eq 'Windows_NT'
+$names = 'USERPROFILE', 'HOME', 'LOCALAPPDATA', 'PATH', 'ROGUE_TEST_ARCHIVE', 'ROGUE_NON_INTERACTIVE', 'ROGUE_BASE_URL', 'ROGUE_API_KEY', 'GROK_HOME', 'CORTEX_HOME', 'SNOWFLAKE_HOME'
+function Invoke-Install {
+    param([string]$Installer, [string]$Flags, [switch]$DetectCursor)
+    $ErrorActionPreference = 'Continue'
+    $h = Join-Path $work ('home-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $h -Force | Out-Null
+    if ($DetectCursor) { New-Item -ItemType Directory -Path (Join-Path $h '.cursor') -Force | Out-Null }
+    $saved = @{}
+    foreach ($n in $names) { $saved[$n] = [Environment]::GetEnvironmentVariable($n) }
+    try {
+        foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n, $null) }
+        $env:USERPROFILE = $h; $env:HOME = $h; $env:LOCALAPPDATA = $h
+        # No host agent CLIs on PATH, so only what the test sets up is detected.
+        $env:PATH = if ($onWindows) { "$env:SystemRoot\System32;$env:SystemRoot" } else { '/usr/bin:/bin' }
+        $env:ROGUE_TEST_ARCHIVE = $cursorArchive
+        # No key, so nothing is validated; the base URL could not be reached anyway.
+        $env:ROGUE_NON_INTERACTIVE = '1'; $env:ROGUE_BASE_URL = 'http://127.0.0.1:9'
+        $flagArgs = @($Flags -split ' ' | Where-Object { $_ } | ForEach-Object { "-$_" })
+        $out = & $exe -NoProfile -ExecutionPolicy Bypass -File $Installer @flagArgs 2>&1 | Out-String
+        $rc = $LASTEXITCODE
+    } finally {
+        foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n, $saved[$n]) }
+    }
+    return @{
+        Rc = $rc; Out = $out
+        Installed = Test-Path -LiteralPath ([System.IO.Path]::Combine($h, '.cursor', 'plugins', 'local', 'rogue', '.cursor-plugin', 'plugin.json'))
+        Extracted = Test-Path -LiteralPath (Join-Path $h 'tar.log')
+        Urls = if (Test-Path -LiteralPath (Join-Path $h 'urls')) { ([System.IO.File]::ReadAllText((Join-Path $h 'urls'))).Trim() } else { '' }
+    }
+}
+
+$r = Invoke-Install (Get-RunnableCopy 'r2099.01.01' "rogue-plugin-cortex.tar.gz=$other $cursorAsset=$cursorGood") 'Cursor'
+Check 'a matching -Cursor install exits 0' 0 $r.Rc
+Check '...downloads from the pinned release' "https://github.com/rogue-security/rogue-plugins/releases/download/r2099.01.01/$cursorAsset" $r.Urls
+Check '...and installs the plugin' $true $r.Installed
+$r = Invoke-Install (Get-RunnableCopy 'r2099.01.01' "$cursorAsset=$other") 'Cursor'
+Check 'a mismatched -Cursor install exits non-zero' $true ($r.Rc -ne 0)
+Check '...never extracts the archive' $false $r.Extracted
+Check '...installs nothing' $false $r.Installed
+Check '...names the mismatch' $true ($r.Out -like "*$cursorAsset does not match the SHA-256 pinned for release r2099.01.01*")
+$noPair = Get-RunnableCopy 'r2099.01.01' "rogue-plugin-cortex.tar.gz=$cursorGood"
+$r = Invoke-Install $noPair 'Cursor'
+Check 'an explicit -Cursor without a pair exits non-zero' $true ($r.Rc -ne 0)
+Check '...never extracts the archive' $false $r.Extracted
+Check '...installs nothing' $false $r.Installed
+Check '...names the refused agent' $true ($r.Out -like '*Rogue was not installed for: Cursor*')
+$r = Invoke-Install $noPair '' -DetectCursor
+Check 'an auto-detected Cursor without a pair is skipped and the run exits 0' 0 $r.Rc
+Check '...never extracts the archive' $false $r.Extracted
+Check '...names the refusal' $true ($r.Out -like "*$cursorAsset has no pinned SHA-256 in release r2099.01.01*")
+
 $env:USERPROFILE = $prevProfile
 $env:ROGUE_PLUGIN_VERSION = $prevVersion
 Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue

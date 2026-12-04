@@ -1015,27 +1015,22 @@ install_cursor() {
   # The Cursor plugin ships dual dispatchers (sh + PowerShell) like Claude/Codex —
   # the matching runtime is the same shell running this installer, so no extra
   # prerequisite check. tar/curl (used in cursor_install_plugin) are assumed present.
-  # Non-fatal: a failed Cursor install must not abort the run (see cursor_install_plugin).
-  if cursor_install_plugin; then
-    note "Fully quit and reopen Cursor, then run ${C_DIM}/rogue:status${C_RESET} to verify."
-  fi
+  # Non-zero on failure; main decides whether that fails the run.
+  cursor_install_plugin || return 1
+  note "Fully quit and reopen Cursor, then run ${C_DIM}/rogue:status${C_RESET} to verify."
 }
 
 install_gemini() {
   printf '\n%sRogue Security%s — Gemini CLI\n' "$C_TEAL" "$C_RESET" >&2
-  # Non-fatal: a failed Gemini install must not abort the run (see gemini_install_extension).
-  if gemini_install_extension; then
-    note "Gemini skips untrusted hooks — open ${C_DIM}/hooks${C_RESET} in Gemini CLI and trust the Rogue entries once."
-    note "Then restart Gemini CLI and run ${C_DIM}/setup${C_RESET} (if needed) and ${C_DIM}/status${C_RESET} to verify."
-  fi
+  gemini_install_extension || return 1
+  note "Gemini skips untrusted hooks — open ${C_DIM}/hooks${C_RESET} in Gemini CLI and trust the Rogue entries once."
+  note "Then restart Gemini CLI and run ${C_DIM}/setup${C_RESET} (if needed) and ${C_DIM}/status${C_RESET} to verify."
 }
 
 install_antigravity() {
   printf '\n%sRogue Security%s — Google Antigravity\n' "$C_TEAL" "$C_RESET" >&2
-  # Non-fatal: a failed Antigravity install must not abort the run (see antigravity_install_plugin).
-  if antigravity_install_plugin; then
-    note "Fully quit and reopen Antigravity, then run ${C_DIM}/rogue:status${C_RESET} to verify."
-  fi
+  antigravity_install_plugin || return 1
+  note "Fully quit and reopen Antigravity, then run ${C_DIM}/rogue:status${C_RESET} to verify."
 }
 
 install_copilot() {
@@ -1057,8 +1052,7 @@ install_kiro() {
   printf '\n%sRogue Security%s — Kiro\n' "$C_TEAL" "$C_RESET" >&2
   # The agent-config merge runs on node; without it the IDE / 3.0 engine hook
   # file and the Crew wrappers are still written, and the 2.x gap is named.
-  # Non-fatal: a failed Kiro install must not abort the run (see kiro_install_plugin).
-  kiro_install_plugin || return 0
+  kiro_install_plugin || return 1
   kiro_write_hook_file
   kiro_write_crew_scripts
   if have_cmd node; then
@@ -1319,34 +1313,22 @@ main() {
   # Credentials once — every plugin reads the machine env file, else the shared ~/.rogue-env.
   configure_credentials
 
-  local muse_failed=0 cortex_failed=0 grok_build_failed=0
+  local failed=""
   for a in $agents; do
     case "$a" in
       claude)      install_claude ;;
       codex)       install_codex ;;
-      cursor)      install_cursor ;;
-      gemini)      install_gemini ;;
       copilot)     install_copilot ;;
-      antigravity) install_antigravity ;;
-      kiro)        install_kiro ;;
-      muse)        install_muse || muse_failed=1 ;;
-      # Auto-detected, a failed Cortex install only warns; an explicit --cortex fails the run.
-      cortex)      install_cortex || { [ -n "$WANT" ] && cortex_failed=1; } ;;
-      grok_build)  install_grok_build || { [ -n "$WANT" ] && grok_build_failed=1; } ;;
+      # These install from a release archive. Auto-detected, a failed install only warns
+      # and the agent is skipped; an explicitly requested one fails the run.
+      cursor|gemini|antigravity|kiro|muse|cortex|grok_build)
+        "install_$a" || { [ -n "$WANT" ] && failed="$failed $a"; } ;;
     esac
   done
 
   printf '\n' >&2
-  if [ "$muse_failed" = 1 ]; then
-    warn "Muse hooks were not installed. Other selected agents were processed; fix the Muse error and retry --muse."
-    return 1
-  fi
-  if [ "$cortex_failed" = 1 ]; then
-    warn "Cortex Code hooks were not installed. Other selected agents were processed; fix the Cortex Code error and retry --cortex."
-    return 1
-  fi
-  if [ "$grok_build_failed" = 1 ]; then
-    warn "Grok CLI hooks were not installed. Other selected agents were processed; fix the Grok CLI error and retry --grok-build."
+  if [ -n "$failed" ]; then
+    warn "Rogue was not installed for:$failed. Other selected agents were processed; fix the errors above and retry."
     return 1
   fi
   ok "Done. ${C_TEAL}Rogue Security${C_RESET} 🟢 (${agents# })"
