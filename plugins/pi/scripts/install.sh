@@ -53,19 +53,43 @@ usable_bridge() {
   [ -f "$BIN" ] && [ ! -L "$BIN" ] && [ ! -L "$HOME/.rogue/bin" ] && [ ! -L "$HOME/.rogue" ] && owned "$HOME/.rogue" && owned "$HOME/.rogue/bin" && owned "$BIN" || return 1
   v="$(bridge_version)" && [ -n "$v" ] && at_least "$v" "$MIN_BRIDGE"
 }
-# Pi loads only an extensions folder's own entry point when it has one, and skips Rogue's file beside it.
+# Whether Pi's discovery skips Rogue's file: an extensions folder with its own entry point loads only
+# that, and the folder's .gitignore, .ignore and .fdignore can leave the file out.
 shadowed() {
-  local d="$AGENT_DIR/extensions"
+  local d="$AGENT_DIR/extensions" f line neg ignored=1 listed=2
+  # ponytail: needs node to read package.json, as Pi does; without node the manifest is not read.
+  if [ -f "$d/package.json" ] && command -v node >/dev/null 2>&1; then
+    # 0: entries that skip Rogue's file, 1: entries that load it, 2: no entries.
+    node -e 'const fs = require("fs"), path = require("path"), d = process.argv[1];
+      try {
+        const e = JSON.parse(fs.readFileSync(path.join(d, "package.json"), "utf8").replace(/^﻿/, "")).pi?.extensions;
+        const real = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
+        const found = Array.isArray(e) && e.every((x) => typeof x === "string") ? e.map((x) => real(path.resolve(d, x))).filter(Boolean) : [];
+        process.exit(found.length === 0 ? 2 : found.includes(real(path.join(d, "rogue-security.js"))) ? 1 : 0);
+      } catch { process.exit(2); }' "$d" 2>/dev/null
+    listed=$?
+  fi
+  [ "$listed" = 2 ] || return "$listed"
   if [ -e "$d/index.ts" ] || [ -e "$d/index.js" ]; then return 0; fi
-  # ponytail: needs node to read package.json, as Pi does; without node only the index files count.
-  [ -f "$d/package.json" ] && command -v node >/dev/null 2>&1 || return 1
-  node -e 'const fs = require("fs"), path = require("path"), d = process.argv[1];
-    try {
-      const e = JSON.parse(fs.readFileSync(path.join(d, "package.json"), "utf8").replace(/^\uFEFF/, "")).pi?.extensions;
-      process.exit(Array.isArray(e) && e.every((x) => typeof x === "string") && e.some((x) => fs.existsSync(path.resolve(d, x))) ? 0 : 1);
-    } catch { process.exit(1); }' "$d" 2>/dev/null
+  # gitignore rules for a file at the folder's root, in Pi's order; the last match wins.
+  for f in .gitignore .ignore .fdignore; do
+    [ -f "$d/$f" ] || continue
+    while IFS= read -r line || [ -n "$line" ]; do
+      line="${line%$'\r'}"
+      line="${line%"${line##*[! ]}"}"
+      case "$line" in ''|'#'*) continue ;; esac
+      neg=0
+      case "$line" in '!'*) neg=1; line="${line#!}" ;; '\'*) line="${line#\\}" ;; esac
+      line="${line#/}"
+      while [ "${line#\*\*/}" != "$line" ]; do line="${line#\*\*/}"; done
+      case "$line" in */*) continue ;; esac
+      # shellcheck disable=SC2194,SC2254
+      case rogue-security.js in $line) ignored=$neg ;; esac
+    done < "$d/$f"
+  done
+  return "$ignored"
 }
-SHADOWED="Pi would skip $EXT: $AGENT_DIR/extensions has its own entry point (index.ts, index.js or package.json pi.extensions). Move that extension into its own folder, then run the installer again."
+SHADOWED="Pi would skip $EXT: $AGENT_DIR/extensions has its own entry point (index.ts, index.js or package.json pi.extensions), or an ignore file there leaves it out. Move that extension into its own folder or fix the ignore file, then run the installer again."
 # The bridge's own order: the first trusted file holding a key, else the environment.
 load_credentials() {
   local f

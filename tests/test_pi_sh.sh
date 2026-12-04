@@ -88,10 +88,12 @@ check "a relative PI_CODING_AGENT_DIR is refused" '! PI_DIR="rel/dir" install "$
 H="$(newhome 8)"
 mkdir -p "$H/.pi/agent/extensions"; : > "$H/.pi/agent/extensions/index.ts"
 check "an extensions index.ts that hides Rogue's file installs nothing" 'install "$H" 2>&1 | grep -q "Pi would skip" && [ ! -e "$H/.rogue/bin/rogue-hook" ] && [ ! -e "$H/.pi/agent/extensions/rogue-security.js" ]'
+H="$(newhome 10)"
+check "an ignore file that leaves Rogue's file out fails --status" 'install "$H" && X="$H/.pi/agent/extensions" && printf "%s\n" "# x" "*.js" > "$X/.gitignore" && ! install "$H" --status && printf "%s\n" "!rogue-security.js" > "$X/.fdignore" && install "$H" --status && printf "%s\n" "other/rogue-security.js" "/rogue-*.js  " > "$X/.fdignore" && ! install "$H" --status'
 NODE="$(command -v node)"
 if [ -n "$NODE" ]; then
   H="$(newhome 9)"; X="$H/.pi/agent/extensions"
-  check "--status fails once a package.json entry point hides the extension" 'install "$H" && : > "$X/other.js" && echo "{\"pi\":{\"extensions\":[\"./missing.js\"]}}" > "$X/package.json" && XPATH="$(dirname "$NODE")" install "$H" --status && echo "{\"pi\":{\"extensions\":[\"other.js\"]}}" > "$X/package.json" && ! XPATH="$(dirname "$NODE")" install "$H" --status'
+  check "--status fails once a package.json entry point hides the extension" 'install "$H" && : > "$X/other.js" && echo "{\"pi\":{\"extensions\":[\"./missing.js\"]}}" > "$X/package.json" && XPATH="$(dirname "$NODE")" install "$H" --status && echo "{\"pi\":{\"extensions\":[\"other.js\"]}}" > "$X/package.json" && ! XPATH="$(dirname "$NODE")" install "$H" --status && : > "$X/index.ts" && echo "{\"pi\":{\"extensions\":[\"other.js\",\"./rogue-security.js\"]}}" > "$X/package.json" && XPATH="$(dirname "$NODE")" install "$H" --status'
 fi
 
 rm -f "$PLUGIN/rogue-hook.json"

@@ -113,10 +113,10 @@ export default function rogueSecurity(pi, deps = {}) {
       warned = new Set();
       // Pi resolves its own package for extensions; a test or another host may not have it.
       piVersion ??= await import("@earendil-works/pi-coding-agent").then((m) => m.VERSION).catch(() => undefined);
-      // A resumed or forked session's history was judged when it was stored; blocked messages were stored as the notice.
+      // A resumed or forked session's prompts were judged before Pi stored them; blocked ones were stored as the notice.
+      // Custom messages are judged again: Pi can store one that starts no turn without message_end.
       for (const entry of safe(() => ctx.sessionManager.getBranch()) ?? []) {
-        if (entry?.type === "custom_message") session.settled.add(messageKey(entry));
-        else if (entry?.type === "message" && ["user", "custom"].includes(entry.message?.role)) session.settled.add(messageKey(entry.message));
+        if (entry?.type === "message" && entry.message?.role === "user") session.settled.add(messageKey(entry.message));
       }
       const old = await (deps.bridgeVersion ?? bridgeVersion)();
       if (old) warnOnce(ctx, old, old);

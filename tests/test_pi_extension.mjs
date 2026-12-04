@@ -114,7 +114,7 @@ test("a message that skipped message_end is judged before the request and replac
   assert.equal(sent.length, 1);
 });
 
-test("a resumed session's history is not judged again", async () => {
+test("a resumed session's prompts are not judged again, its custom messages are", async () => {
   const { handlers, sent, ctx } = load();
   ctx.sessionManager = {
     getBranch: () => [
@@ -124,7 +124,8 @@ test("a resumed session's history is not judged again", async () => {
   };
   await handlers.session_start({ reason: "resume" }, ctx);
   await handlers.context({ messages: [{ role: "user", content: "old" }, { role: "custom", content: "old custom" }] }, ctx);
-  assert.deepEqual(sent.map((s) => s.hook_event_name), ["SessionStart"]);
+  assert.deepEqual(sent.map((s) => s.hook_event_name), ["SessionStart", "UserPromptSubmit"]);
+  assert.match(JSON.stringify(sent[1]), /old custom/);
 });
 
 test("a message that only looks like a block notice is still judged", async () => {

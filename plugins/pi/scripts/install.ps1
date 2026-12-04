@@ -27,15 +27,34 @@ function Get-BridgeVersion {
     if ($LASTEXITCODE -eq 0 -and "$out" -match '^rogue-hook (\d+\.\d+\.\d+)$') { return [version]$Matches[1] }
     return $null
 }
-# Pi loads only an extensions folder's own entry point when it has one, and skips Rogue's file beside it.
+# Whether Pi's discovery skips Rogue's file: an extensions folder with its own entry point loads only
+# that, and the folder's .gitignore, .ignore and .fdignore can leave the file out.
 function Test-Shadowed {
     $d = Split-Path -Parent $Ext
+    try { $entries = @((Get-Content -LiteralPath (Join-Path $d 'package.json') -Raw -ErrorAction Stop | ConvertFrom-Json).pi.extensions) } catch { $entries = @() }
+    if ($entries.Count -and -not ($entries | Where-Object { $_ -isnot [string] })) {
+        $found = @($entries | ForEach-Object { [IO.Path]::GetFullPath([IO.Path]::Combine($d, $_)) } | Where-Object { Test-Path -LiteralPath $_ })
+        if ($found.Count) { return -not ($found -contains [IO.Path]::GetFullPath($Ext)) }
+    }
     if ((Test-Path -LiteralPath (Join-Path $d 'index.ts')) -or (Test-Path -LiteralPath (Join-Path $d 'index.js'))) { return $true }
-    try { $entries = @((Get-Content -LiteralPath (Join-Path $d 'package.json') -Raw -ErrorAction Stop | ConvertFrom-Json).pi.extensions) } catch { return $false }
-    if (-not $entries -or ($entries | Where-Object { $_ -isnot [string] })) { return $false }
-    return [bool]($entries | Where-Object { Test-Path -LiteralPath ([IO.Path]::Combine($d, $_)) })
+    # gitignore rules for a file at the folder's root, in Pi's order; the last match wins.
+    $ignored = $false
+    foreach ($name in '.gitignore', '.ignore', '.fdignore') {
+        $path = Join-Path $d $name
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+        foreach ($line in Get-Content -LiteralPath $path) {
+            $line = $line.TrimEnd()
+            if (-not $line -or $line.StartsWith('#')) { continue }
+            $negated = $line.StartsWith('!')
+            if ($negated) { $line = $line.Substring(1) } elseif ($line.StartsWith('\')) { $line = $line.Substring(1) }
+            $line = $line -replace '^/', '' -replace '^(\*\*/)+', ''
+            if ($line.Contains('/')) { continue }
+            if ('rogue-security.js' -like $line) { $ignored = -not $negated }
+        }
+    }
+    return $ignored
 }
-$Shadowed = "Pi would skip ${Ext}: $(Split-Path -Parent $Ext) has its own entry point (index.ts, index.js or package.json pi.extensions). Move that extension into its own folder, then run the installer again."
+$Shadowed = "Pi would skip ${Ext}: $(Split-Path -Parent $Ext) has its own entry point (index.ts, index.js or package.json pi.extensions), or an ignore file there leaves it out. Move that extension into its own folder or fix the ignore file, then run the installer again."
 function Test-UsableBridge { $v = Get-BridgeVersion; return [bool]($v -and $v -ge $MinBridge) }
 
 if ($Status) {
@@ -56,6 +75,10 @@ if ($Uninstall) {
 }
 
 if (Test-Shadowed) { throw $Shadowed }
+# A linked folder would send the download through the link, to a bridge the extension refuses anyway.
+foreach ($dir in (Split-Path -Parent $BinDir), $BinDir) {
+    if ((Test-Path -LiteralPath $dir) -and (Get-Item -LiteralPath $dir -Force).LinkType) { throw "$dir must be a folder, not a link." }
+}
 
 function Install-Bridge {
     $pin = [IO.File]::ReadAllText((Join-Path $Source 'rogue-hook.json')) | ConvertFrom-Json
