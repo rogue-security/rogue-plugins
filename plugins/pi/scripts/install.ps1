@@ -11,7 +11,8 @@ $MinBridge = [version]'0.3.0'
 $UserHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
 $AgentDir = if ($env:PI_CODING_AGENT_DIR) { $env:PI_CODING_AGENT_DIR } else { [IO.Path]::Combine($UserHome, '.pi', 'agent') }
 if ($AgentDir -eq '~') { $AgentDir = $UserHome } elseif ($AgentDir -match '^~[\\/]') { $AgentDir = Join-Path $UserHome $AgentDir.Substring(2) }
-if (-not [IO.Path]::IsPathRooted($AgentDir)) { throw "PI_CODING_AGENT_DIR must be an absolute path: $AgentDir" }
+# IsPathRooted also accepts drive-relative C:x and rooted \x, which depend on the current directory.
+if ($AgentDir -notmatch '^([A-Za-z]:[\\/]|\\\\)') { throw "PI_CODING_AGENT_DIR must be an absolute path: $AgentDir" }
 $Ext = [IO.Path]::Combine($AgentDir, 'extensions', 'rogue-security.js')
 $Root = [IO.Path]::Combine($UserHome, '.rogue', 'plugins', 'pi')
 $BinDir = [IO.Path]::Combine($UserHome, '.rogue', 'bin')
@@ -56,7 +57,10 @@ function Install-Bridge {
         $answer = Invoke-RestMethod -Uri $uri -Headers @{ 'x-rogue-api-key' = $key } -TimeoutSec 30 -UseBasicParsing
     } catch {
         $code = [int]$_.Exception.Response.StatusCode
-        if ($code -eq 404 -and "$($_.ErrorDetails.Message)" -match 'for this organization') {
+        # PowerShell 7 puts the body in ErrorDetails; Windows PowerShell 5.1 leaves it on the response stream.
+        $body = "$($_.ErrorDetails.Message)"
+        if (-not $body) { try { $body = (New-Object IO.StreamReader($_.Exception.Response.GetResponseStream())).ReadToEnd() } catch {} }
+        if ($code -eq 404 -and $body -match 'for this organization') {
             throw 'Rogue does not serve the rogue-hook binary to your organization yet. Ask Rogue support to turn it on, then retry.'
         }
         throw "The rogue-hook download failed ($code): $($_.Exception.Message)"
@@ -80,6 +84,9 @@ function Install-Bridge {
             if ((Test-Path -LiteralPath $old) -and -not (Test-Path -LiteralPath $Bin)) { Move-Item -LiteralPath $old -Destination $Bin -Force }
             throw
         }
+        # A bridge older than 0.3.0 left a versioned layout whose self-update would put its old launcher
+        # back over this one; without `current` the next self-update installs a fresh layout.
+        Remove-Item -LiteralPath (Join-Path $BinDir 'current') -Force -ErrorAction SilentlyContinue
         # A copy still running stays until it exits; the next install removes it.
         Get-ChildItem -LiteralPath $updates -Filter 'rogue-hook.old.*.exe' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
     } finally {
@@ -103,8 +110,9 @@ foreach ($f in $systemEnv, (Join-Path $UserHome '.rogue-env')) {
     if ($Key) { break }
     $Base = $null
 }
-if (-not $Key) { $Key = $env:ROGUE_API_KEY }
-if (-not $Base) { $Base = if ($env:ROGUE_BASE_URL) { $env:ROGUE_BASE_URL } else { 'https://api.rogue.security' } }
+# The bridge reads its URL from the file that holds the key, else its default.
+if (-not $Key) { $Key = $env:ROGUE_API_KEY; $Base = $env:ROGUE_BASE_URL }
+if (-not $Base) { $Base = 'https://api.rogue.security' }
 if (-not $Key) { throw 'No ROGUE_API_KEY: run the Rogue installer with -ApiKey, or set it in %USERPROFILE%\.rogue-env.' }
 # A bridge that already knows Pi stays: it updates itself.
 if (-not (Test-UsableBridge)) { Install-Bridge }

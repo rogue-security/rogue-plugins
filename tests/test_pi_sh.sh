@@ -77,8 +77,9 @@ pin "$(sha "$T/served")"
 H="$(newhome 5)"
 check "an organization without the binary is told so" 'KEY=unserved install "$H" 2>&1 | grep -q "does not serve the rogue-hook binary" && [ ! -e "$H/.pi/agent/extensions/rogue-security.js" ]'
 check "no key, no install" 'KEY= install "$H" 2>&1 | grep -q "No ROGUE_API_KEY"'
-printf 'export ROGUE_API_KEY=rg_file\n' > "$H/.rogue-env"; chmod 600 "$H/.rogue-env"
-check "the key comes from ~/.rogue-env" 'KEY= install "$H"'
+printf 'export ROGUE_API_KEY=rg_file\nexport ROGUE_BASE_URL=%s\n' "$URL" > "$H/.rogue-env"; chmod 600 "$H/.rogue-env"
+# The URL comes from the same file, as the bridge reads it; the environment's is ignored.
+check "the key and URL come from ~/.rogue-env" 'KEY= URL=http://127.0.0.1:9 install "$H"'
 
 H="$(newhome 6)"
 check "PI_CODING_AGENT_DIR with ~ is expanded as Pi does" 'PI_DIR="~/custom" install "$H" && [ -f "$H/custom/extensions/rogue-security.js" ]'

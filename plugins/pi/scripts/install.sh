@@ -43,7 +43,7 @@ owned() { [ -O "$1" ] && [ "$(( 0$(stat -Lc '%a' "$1" 2>/dev/null || stat -Lf '%
 # Trust before running it: a regular file, no symlinks, nobody else can write it or its folders.
 usable_bridge() {
   local v
-  [ -f "$BIN" ] && [ ! -L "$BIN" ] && [ ! -L "$HOME/.rogue/bin" ] && owned "$HOME/.rogue" && owned "$HOME/.rogue/bin" && owned "$BIN" || return 1
+  [ -f "$BIN" ] && [ ! -L "$BIN" ] && [ ! -L "$HOME/.rogue/bin" ] && [ ! -L "$HOME/.rogue" ] && owned "$HOME/.rogue" && owned "$HOME/.rogue/bin" && owned "$BIN" || return 1
   v="$(bridge_version)" && [ -n "$v" ] && at_least "$v" "$MIN_BRIDGE"
 }
 # The bridge's own order: the first trusted file holding a key, else the environment.
@@ -51,7 +51,8 @@ load_credentials() {
   local f
   . "$SOURCE/scripts/env-file.sh"
   for f in "${ROGUE_TEST_SYSTEM_ENV_FILE:-/etc/rogue/env}" "$HOME/.rogue-env"; do
-    if rogue_env_is_trusted "$f" && rogue_env_has_key "$f"; then . "$f"; return 0; fi
+    # The bridge reads its URL from the same file, else its default.
+    if rogue_env_is_trusted "$f" && rogue_env_has_key "$f"; then unset ROGUE_BASE_URL; . "$f"; return 0; fi
   done
 }
 

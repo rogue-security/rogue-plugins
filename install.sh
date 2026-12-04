@@ -1266,7 +1266,11 @@ grok_build_detected() {
   return 1
 }
 # Pi keeps its settings in $PI_CODING_AGENT_DIR (default ~/.pi/agent) from its first run.
-pi_detected() { [ -d "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" ] || have_cmd pi; }
+pi_detected() {
+  local d="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
+  case "$d" in "~") d="$HOME" ;; "~/"*) d="$HOME/${d#\~/}" ;; esac
+  [ -d "$d" ] || have_cmd pi
+}
 cortex_detected() { [ -d "/Applications/Cortex Code.app" ] || [ -d "${CORTEX_HOME:-${SNOWFLAKE_HOME:-$HOME/.snowflake}/cortex}" ] || cortex_cli_installed; }
 
 # ── Dispatch: detect installed agents, install for each ───────────────────────

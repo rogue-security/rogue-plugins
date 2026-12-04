@@ -22,8 +22,8 @@ export default function rogueSecurity(pi, deps = {}) {
   const run = deps.run ?? runHook;
   // Per session: the instructions Rogue sent on SessionStart, the last reply text for Stop, tool
   // inputs as they were checked, steers waiting for a calling tool, and the prompt gate's state:
-  // `passed` counts prompts `input` allowed whose message is still to be stored, `settled` holds
-  // texts already judged or stored, and `blocked` the texts the request-time backstop blocked.
+  // `passed` queues the prompts `input` allowed whose message is still to be stored, `settled`
+  // holds messages already judged or stored, and `blocked` the ones the request-time backstop blocked.
   let session = freshSession();
   let warned = new Set();
   let piVersion = deps.version;
@@ -32,7 +32,7 @@ export default function rogueSecurity(pi, deps = {}) {
     return {
       instructions: "",
       lastReply: "",
-      passed: new Map(),
+      passed: [],
       settled: new Set(),
       blocked: new Map(),
       inputs: new Map(),
@@ -85,14 +85,19 @@ export default function rogueSecurity(pi, deps = {}) {
 
   // Judges one prompt; resolves to the block reason, or null.
   async function judge(ctx, text, source, images) {
+    const big = text.length > MAX_FIELD;
     const answer = await send(
       ctx,
       "UserPromptSubmit",
-      { prompt: clip(text), prompt_source: source, image_count: images, ...(text.length > MAX_FIELD && { truncated: true }) },
+      { prompt: clip(text), prompt_source: source, image_count: images, ...(big && { truncated: true }) },
       BLOCKING_MS,
     );
-    const reason = blockReason(answer) ?? killed(ctx, answer);
-    if (reason && answer.continue !== false) notify(ctx, reason, "error");
+    // A killed session answers with both a block and continue:false; the kill also stops the run.
+    const stop = killed(ctx, answer);
+    if (stop) return stop;
+    // Past the cap Rogue did not see the whole prompt.
+    const reason = blockReason(answer) ?? (big ? "the prompt is too large to check" : null);
+    if (reason) notify(ctx, reason, "error");
     return reason;
   }
 
@@ -104,10 +109,14 @@ export default function rogueSecurity(pi, deps = {}) {
       piVersion ??= await import("@earendil-works/pi-coding-agent").then((m) => m.VERSION).catch(() => undefined);
       // A resumed or forked session's history was judged when it was stored; blocked messages were stored as the notice.
       for (const entry of safe(() => ctx.sessionManager.getBranch()) ?? []) {
-        if (entry?.type === "message") session.settled.add(hash(messageText(entry.message)));
+        if (entry?.type === "custom_message") session.settled.add(messageKey(entry));
+        else if (entry?.type === "message" && ["user", "custom"].includes(entry.message?.role)) session.settled.add(messageKey(entry.message));
       }
       const old = await (deps.bridgeVersion ?? bridgeVersion)();
       if (old) warnOnce(ctx, old, old);
+      if (olderThan(piVersion, MIN_PI)) {
+        warnOnce(ctx, "pi", `Rogue Security needs Pi ${MIN_PI.join(".")} or newer to block prompts and to see the end of each run. Update Pi.`);
+      }
       const answer = await send(ctx, "SessionStart", { source: event.reason }, BLOCKING_MS);
       const context = answer?.hookSpecificOutput?.additionalContext;
       if (typeof context === "string") session.instructions = context;
@@ -123,9 +132,9 @@ export default function rogueSecurity(pi, deps = {}) {
     try {
       const text = typeof event.text === "string" ? event.text : "";
       // Only `interactive` is typed by a person; Rogue gives override authority to nothing else.
-      if (await judge(ctx, text, event.source, event.images?.length ?? 0)) return { action: "handled" };
-      const key = hash(text);
-      session.passed.set(key, (session.passed.get(key) ?? 0) + 1);
+      const images = Array.isArray(event.images) ? event.images : [];
+      if (await judge(ctx, text, event.source, images.length)) return { action: "handled" };
+      session.passed.push(keyOf(text, images));
     } catch {
       // fail open
     }
@@ -147,11 +156,14 @@ export default function rogueSecurity(pi, deps = {}) {
     try {
       const text = messageText(m);
       if (text.startsWith(`[${BLOCKED}`)) return undefined;
-      const key = hash(text);
-      const passed = session.passed.get(key) ?? 0;
-      if (passed > 0) {
-        session.passed.set(key, passed - 1);
+      const key = messageKey(m);
+      // The message `input` allowed, stored as typed. One stored differently (an expanded /template)
+      // is judged as stored, and its pass is spent.
+      const i = m.role === "user" ? session.passed.indexOf(key) : -1;
+      if (i >= 0) {
+        session.passed.splice(0, i + 1);
       } else {
+        if (m.role === "user") session.passed.shift();
         const reason = await judge(ctx, text, m.role === "custom" ? "custom" : "expanded", imageCount(m));
         if (reason) {
           safe(() => ctx.abort());
@@ -174,7 +186,7 @@ export default function rogueSecurity(pi, deps = {}) {
       for (const m of messages) {
         if (m?.role !== "user" && m?.role !== "custom") continue;
         const text = messageText(m);
-        const key = hash(text);
+        const key = messageKey(m);
         if (session.settled.has(key) || session.blocked.has(key) || text.startsWith(`[${BLOCKED}`)) continue;
         const reason = await judge(ctx, text, m.role === "custom" ? "custom" : "expanded", imageCount(m));
         if (reason) {
@@ -188,7 +200,7 @@ export default function rogueSecurity(pi, deps = {}) {
       let changed = false;
       const out = messages.map((m) => {
         if (m?.role !== "user" && m?.role !== "custom") return m;
-        const reason = session.blocked.get(hash(messageText(m)));
+        const reason = session.blocked.get(messageKey(m));
         if (!reason) return m;
         changed = true;
         return { ...m, content: notice(reason) };
@@ -209,7 +221,8 @@ export default function rogueSecurity(pi, deps = {}) {
         if (sections) delete sections.rogue_security;
         return undefined;
       }
-      if (sections) {
+      // A prompt an earlier extension forced replaces the sections, so the instructions are appended to it.
+      if (sections && event.systemPromptOptions.forceSystemPrompt === undefined) {
         sections.rogue_security = session.instructions;
         return undefined;
       }
@@ -249,6 +262,23 @@ export default function rogueSecurity(pi, deps = {}) {
     return undefined;
   });
 
+  // A command the person runs with ! or !!: checked as the bash tool is, since it runs the same way.
+  pi.on("user_bash", async (event, ctx) => {
+    try {
+      const input = checkedInput({ toolName: "bash", input: { command: event.command } }, safe(() => pi.getSettings()));
+      const answer = await send(ctx, "PreToolUse", { tool_name: "bash", tool_input: input }, BLOCKING_MS);
+      const out = answer?.hookSpecificOutput;
+      const reason = killed(ctx, answer) ?? (out?.permissionDecision === "deny" ? out.permissionDecisionReason || BLOCKED : null);
+      if (reason) {
+        notify(ctx, reason, "error");
+        return { result: { output: notice(reason)[0].text, exitCode: 1, cancelled: false, truncated: false } };
+      }
+    } catch {
+      // fail open
+    }
+    return undefined;
+  });
+
   pi.on("tool_result", async (event, ctx) => {
     try {
       const checked = session.inputs.get(event.toolCallId);
@@ -277,16 +307,17 @@ export default function rogueSecurity(pi, deps = {}) {
         return withheld(reason);
       }
       const response = toolResponse(event);
+      const input = checkedInput(event, safe(() => pi.getSettings()));
       // Errors go as PostToolUse too: an error result can still carry data the model or a script reads.
       const answer = await send(
         ctx,
         "PostToolUse",
         {
           tool_name: event.toolName,
-          tool_input: event.input ?? {},
+          tool_input: input,
           tool_use_id: event.toolCallId,
           parent_tool_use_id: event.parentToolCallId,
-          ...mcpServer(event.toolName, event.input ?? {}),
+          ...mcpServer(event.toolName, input),
           tool_response: { ...response, is_error: Boolean(event.isError) },
         },
         BLOCKING_MS,
@@ -372,8 +403,15 @@ function clip(text) {
   return text.length > MAX_FIELD ? `${text.slice(0, MAX_FIELD)}…[truncated]` : text;
 }
 
-function hash(text) {
-  return createHash("sha256").update(text).digest("hex");
+// A message's identity: its text and the bytes of its images.
+function keyOf(text, images) {
+  const h = createHash("sha256").update(text);
+  for (const img of images) h.update("\0").update(String(img?.data ?? ""));
+  return h.digest("hex");
+}
+
+function messageKey(m) {
+  return keyOf(messageText(m), Array.isArray(m?.content) ? m.content.filter((b) => b?.type === "image") : []);
 }
 
 export function messageText(m) {
@@ -456,6 +494,15 @@ export function bridgePath(home = homedir(), platform = process.platform) {
 // like protection.
 export const MIN_BRIDGE = [0, 3, 0];
 
+// The first Pi whose message_end can replace a message and that has agent_settled.
+const MIN_PI = [1, 2, 0];
+
+function olderThan(version, min) {
+  const v = /^(\d+)\.(\d+)\.(\d+)/.exec(version ?? "")?.slice(1).map(Number);
+  const i = v ? v.findIndex((n, k) => n !== min[k]) : -1;
+  return i >= 0 && v[i] < min[i];
+}
+
 export function bridgeVersion(bridge = bridgePath()) {
   if (bridge.error) return Promise.resolve(null);
   return new Promise((resolve) => {
@@ -468,13 +515,13 @@ export function bridgeVersion(bridge = bridgePath()) {
     }
     const timer = setTimeout(() => safe(() => child.kill()), AUDIT_MS);
     child.on("error", () => resolve(null));
+    child.stdout.setEncoding("utf8");
     child.stdout.on("data", (d) => (out += d));
     child.on("close", () => {
       clearTimeout(timer);
-      const v = /(\d+)\.(\d+)\.(\d+)/.exec(out)?.slice(1).map(Number);
-      const i = v ? v.findIndex((n, k) => n !== MIN_BRIDGE[k]) : -1;
-      const older = i >= 0 && v[i] < MIN_BRIDGE[i];
-      resolve(older ? `Rogue Security is off: rogue-hook ${v.join(".")} predates Pi support. Run the Rogue installer with --pi.` : null);
+      const v = /(\d+\.\d+\.\d+)/.exec(out)?.[1];
+      if (!v) return resolve("Rogue Security may be off: rogue-hook did not report its version.");
+      resolve(olderThan(v, MIN_BRIDGE) ? `Rogue Security is off: rogue-hook ${v} predates Pi support. Run the Rogue installer with --pi.` : null);
     });
   });
 }
@@ -503,16 +550,17 @@ export function runHook(event, payload, ms, signal, bridge = bridgePath()) {
     } catch {
       return resolve({ answer: {}, warning: "Rogue Security is off: rogue-hook did not start." });
     }
-    const stop = () => {
+    const stop = (warning) => {
       safe(() => child.kill());
-      finish({ answer: {} });
+      finish({ answer: {}, warning });
     };
-    const timer = setTimeout(stop, ms);
-    signal?.addEventListener?.("abort", stop, { once: true });
+    const timer = setTimeout(() => stop("Rogue Security did not answer in time, so Pi went ahead."), ms);
+    signal?.addEventListener?.("abort", () => stop(), { once: true });
     child.on("error", () => finish({ answer: {}, warning: "Rogue Security is off: rogue-hook did not start." }));
+    child.stdout.setEncoding("utf8");
     child.stdout.on("data", (d) => {
       out += d;
-      if (out.length > MAX_STDOUT) stop();
+      if (out.length > MAX_STDOUT) stop("Rogue Security sent an answer too large to read, so Pi went ahead.");
     });
     child.on("close", (code) => {
       if (code !== 0) return finish({ answer: {}, warning: `Rogue Security is off: rogue-hook exited with ${code}.` });
@@ -520,7 +568,7 @@ export function runHook(event, payload, ms, signal, bridge = bridgePath()) {
         const answer = JSON.parse(out || "{}");
         finish({ answer: answer && typeof answer === "object" && !Array.isArray(answer) ? answer : {} });
       } catch {
-        finish({ answer: {} });
+        finish({ answer: {}, warning: "Rogue Security sent an unreadable answer, so Pi went ahead." });
       }
     });
     child.stdin.on("error", () => {});

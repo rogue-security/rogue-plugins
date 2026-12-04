@@ -116,17 +116,63 @@ test("a message that skipped message_end is judged before the request and replac
 
 test("a resumed session's history is not judged again", async () => {
   const { handlers, sent, ctx } = load();
-  ctx.sessionManager = { getBranch: () => [{ type: "message", message: { role: "user", content: "old" } }] };
+  ctx.sessionManager = {
+    getBranch: () => [
+      { type: "message", message: { role: "user", content: "old" } },
+      { type: "custom_message", customType: "x", content: "old custom" },
+    ],
+  };
   await handlers.session_start({ reason: "resume" }, ctx);
-  await handlers.context({ messages: [{ role: "user", content: "old" }] }, ctx);
+  await handlers.context({ messages: [{ role: "user", content: "old" }, { role: "custom", content: "old custom" }] }, ctx);
   assert.deepEqual(sent.map((s) => s.hook_event_name), ["SessionStart"]);
 });
 
-test("a huge prompt is clipped and marked", async () => {
+test("a huge prompt is clipped, marked and blocked, since Rogue saw only part of it", async () => {
   const { handlers, sent, ctx } = load();
-  await handlers.input({ text: "x".repeat(300_000), source: "extension" }, ctx);
+  assert.deepEqual(await handlers.input({ text: "x".repeat(300_000), source: "extension" }, ctx), { action: "handled" });
   assert.equal(sent[0].prompt.length < 270_000, true);
   assert.equal(sent[0].truncated, true);
+});
+
+test("a killed session's prompt is refused, said so, and the run stops", async () => {
+  const { handlers, ctx } = load({ UserPromptSubmit: { decision: "block", reason: "killed", ...KILL } });
+  assert.deepEqual(await handlers.input({ text: "hi", source: "interactive" }, ctx), { action: "handled" });
+  assert.deepEqual(ctx.notes, ["session killed"]);
+  assert.equal(ctx.aborted, 1);
+});
+
+test("a pass is spent only by the message input allowed", async () => {
+  const { handlers, sent, ctx } = load();
+  // A /template whose message is stored expanded: its pass is dropped, the expansion judged.
+  await handlers.input({ text: "/t", source: "interactive" }, ctx);
+  await handlers.input({ text: "next", source: "interactive" }, ctx);
+  await handlers.message_end({ message: { role: "user", content: "expanded t" } }, ctx);
+  await handlers.message_end({ message: { role: "user", content: "next" } }, ctx);
+  // A custom message with the same text as a pending prompt does not spend its pass.
+  await handlers.input({ text: "same", source: "interactive" }, ctx);
+  await handlers.message_end({ message: { role: "custom", content: "same" } }, ctx);
+  await handlers.message_end({ message: { role: "user", content: "same" } }, ctx);
+  assert.deepEqual(sent.map((s) => s.prompt_source), ["interactive", "interactive", "expanded", "interactive", "custom"]);
+});
+
+test("messages differing only by image are told apart", async () => {
+  const { handlers, sent, ctx } = load();
+  const img = (data) => ({ role: "user", content: [{ type: "image", data, mimeType: "image/png" }] });
+  await handlers.input({ text: "", images: [{ type: "image", data: "AAA" }], source: "interactive" }, ctx);
+  await handlers.message_end({ message: img("AAA") }, ctx);
+  await handlers.context({ messages: [img("AAA"), img("BBB")] }, ctx);
+  assert.deepEqual(sent.map((s) => [s.prompt_source, s.image_count]), [["interactive", 1], ["expanded", 1]]);
+});
+
+test("a command the person runs with ! is checked as bash", async () => {
+  const { handlers, sent, ctx, pi } = load({ PreToolUse: DENY });
+  pi.getSettings = () => ({ shellCommandPrefix: "set -e" });
+  const out = await handlers.user_bash({ command: "cat .env", excludeFromContext: false, cwd: "/w" }, ctx);
+  assert.equal(sent[0].tool_name, "bash");
+  assert.equal(sent[0].tool_input.command, "set -e\ncat .env");
+  assert.deepEqual(out, { result: { output: "[Blocked by Rogue Security: secrets]", exitCode: 1, cancelled: false, truncated: false } });
+  const { handlers: h2, ctx: c2 } = load();
+  assert.equal(await h2.user_bash({ command: "ls" }, c2), undefined);
 });
 
 test("SessionStart instructions go in their own system prompt section", async () => {
@@ -135,6 +181,9 @@ test("SessionStart instructions go in their own system prompt section", async ()
   const sections = { other: "keep" };
   assert.equal(handlers.before_agent_start({ systemPromptOptions: { sections } }), undefined);
   assert.deepEqual(sections, { other: "keep", rogue_security: "Follow policy X" });
+  // An earlier extension forced the prompt, which ignores sections: the instructions are appended.
+  const forced = { systemPrompt: "forced", systemPromptOptions: { sections: {}, forceSystemPrompt: "forced" } };
+  assert.deepEqual(handlers.before_agent_start(forced), { systemPrompt: "forced\n\nFollow policy X" });
 });
 
 test("a steer reaches the model beside the output and keeps structured data", async () => {
@@ -192,6 +241,17 @@ test("Stop carries this run's reply only", async () => {
   handlers.before_agent_start({});
   await handlers.agent_settled({ aborted: true }, ctx);
   assert.deepEqual(sent.map((s) => s.last_assistant_message), ["first", ""]);
+});
+
+test("a Pi too old to block stored prompts is named once", async () => {
+  for (const [version, warned] of [["1.1.9", true], ["0.74.0", true], ["1.2.0", false], ["1.10.0", false], [undefined, false]]) {
+    const handlers = {};
+    const notes = [];
+    rogueSecurity({ on: (e, h) => (handlers[e] = h) }, { run: async () => ({ answer: {} }), bridgeVersion: async () => null, version });
+    const ctx = { hasUI: true, ui: { notify: (t) => notes.push(t) } };
+    await handlers.session_start({ reason: "startup" }, ctx);
+    assert.equal(notes.some((n) => n.includes("needs Pi 1.2.0")), warned, String(version));
+  }
 });
 
 test("a reload sends no SessionEnd", async () => {
@@ -253,11 +313,14 @@ test("the bridge gets the payload, the family, the event and the plugin root", {
 });
 
 test("a failing, garbled or slow bridge answers nothing", { skip: !posix }, async () => {
-  for (const [script, warns] of [["exit 3", true], ["echo not-json", false], ["echo '[1]'", false], ["sleep 5", false]]) {
+  for (const script of ["exit 3", "echo not-json", "sleep 5"]) {
     const h = home();
     bridge(h, script);
     const res = await runHook("PreToolUse", "{}", 300, undefined, bridgePath(h));
     assert.deepEqual(res.answer, {}, script);
-    assert.equal(Boolean(res.warning), warns, script);
+    assert.ok(res.warning, script);
   }
+  const h = home();
+  bridge(h, "echo '[1]'");
+  assert.deepEqual(await runHook("PreToolUse", "{}", 300, undefined, bridgePath(h)), { answer: {} });
 });
