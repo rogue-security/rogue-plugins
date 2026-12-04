@@ -636,7 +636,10 @@ function Test-CortexCliInstalled {
 
 # Pi keeps its settings in PI_CODING_AGENT_DIR (default %USERPROFILE%\.pi\agent) from its first run.
 function Test-PiInstalled {
-    $piDir = if ($env:PI_CODING_AGENT_DIR) { $env:PI_CODING_AGENT_DIR } else { Join-Path $env:USERPROFILE '.pi\agent' }
+    $userHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
+    $piDir = if ($env:PI_CODING_AGENT_DIR) { $env:PI_CODING_AGENT_DIR } else { Join-Path $userHome '.pi\agent' }
+    # The same ~ expansion as plugins/pi/scripts/install.ps1.
+    if ($piDir -eq '~') { $piDir = $userHome } elseif ($piDir -match '^~[\\/]') { $piDir = Join-Path $userHome $piDir.Substring(2) }
     return [bool]((Test-Path -LiteralPath $piDir -PathType Container) -or (Get-Command pi -ErrorAction SilentlyContinue))
 }
 # Other tools ship a `grok`, so one on PATH counts only in a .grok folder or WinGet's xAI.GrokBuild package.

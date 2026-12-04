@@ -39,7 +39,14 @@ bridge_version() { [ -f "$BIN" ] && [ ! -L "$BIN" ] && "$BIN" --version 2>/dev/n
 # at_least A B: version A >= B.
 at_least() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t . -k1,1n -k2,2n -k3,3n | head -n 1)" = "$2" ]; }
 # The extension trusts the bridge only when it and its folder are the user's and nobody else can write them.
-owned() { [ -O "$1" ] && [ "$(( 0$(stat -Lc '%a' "$1" 2>/dev/null || stat -Lf '%Lp' "$1") & 022 ))" = 0 ]; }
+# Fails closed: a symlink, or a mode stat can't read, is not owned.
+owned() {
+  local mode
+  [ ! -L "$1" ] && [ -O "$1" ] || return 1
+  mode="$(stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1" 2>/dev/null)"
+  case "$mode" in ''|*[!0-7]*) return 1 ;; esac
+  [ "$(( 0$mode & 022 ))" = 0 ]
+}
 # Trust before running it: a regular file, no symlinks, nobody else can write it or its folders.
 usable_bridge() {
   local v
@@ -60,7 +67,7 @@ if [ "$MODE" = --status ]; then
   usable_bridge || die "No usable rogue-hook $MIN_BRIDGE+ at $BIN: missing, older, or writable by someone else."
   [ -r "$ROOT/plugin.json" ] || die "Missing $ROOT/plugin.json"
   [ -f "$EXT" ] || die "Missing $EXT"
-  [ "$(sha256 "$EXT")" = "$(sha256 "$ROOT/rogue-security.js")" ] || die "$EXT was modified; run the installer again."
+  cmp -s "$EXT" "$ROOT/rogue-security.js" || die "$EXT was modified; run the installer again."
   echo "Pi protection installed: $EXT, rogue-hook $(bridge_version). Start a new pi session to verify live traffic."
   exit 0
 fi

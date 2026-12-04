@@ -267,12 +267,19 @@ export default function rogueSecurity(pi, deps = {}) {
         BLOCKING_MS,
       );
       const stop = killed(ctx, answer);
-      if (stop) return { block: true, reason: stop, terminate: true };
-      // Esc while Rogue was checking: the tool never runs unjudged.
-      if (ctx?.signal?.aborted) return { block: true, reason: "Aborted" };
       const out = answer?.hookSpecificOutput;
-      if (out?.permissionDecision === "deny") {
-        return { block: true, reason: out.permissionDecisionReason || BLOCKED };
+      // Esc while Rogue was checking: the tool never runs unjudged.
+      const blocked = stop
+        ? { block: true, reason: stop, terminate: true }
+        : ctx?.signal?.aborted
+          ? { block: true, reason: "Aborted" }
+          : out?.permissionDecision === "deny"
+            ? { block: true, reason: out.permissionDecisionReason || BLOCKED }
+            : null;
+      if (blocked) {
+        // A blocked call has no result to compare its input with.
+        session.inputs.delete(event.toolCallId);
+        return blocked;
       }
     } catch {
       // fail open
@@ -286,9 +293,14 @@ export default function rogueSecurity(pi, deps = {}) {
       const input = checkedInput({ toolName: "bash", input: { command: event.command } }, safe(() => pi.getSettings()));
       const answer = await send(ctx, "PreToolUse", { tool_name: "bash", tool_input: input }, BLOCKING_MS);
       const out = answer?.hookSpecificOutput;
-      const reason = killed(ctx, answer) ?? (out?.permissionDecision === "deny" ? out.permissionDecisionReason || BLOCKED : null);
+      const stop = killed(ctx, answer);
+      // Esc while Rogue was checking: the command never runs unjudged.
+      if (!stop && ctx?.signal?.aborted) {
+        return { result: { output: notice("Aborted")[0].text, exitCode: 1, cancelled: true, truncated: false } };
+      }
+      const reason = stop ?? (out?.permissionDecision === "deny" ? out.permissionDecisionReason || BLOCKED : null);
       if (reason) {
-        notify(ctx, reason, "error");
+        if (!stop) notify(ctx, reason, "error");
         return { result: { output: notice(reason)[0].text, exitCode: 1, cancelled: false, truncated: false } };
       }
     } catch {
@@ -428,8 +440,12 @@ function clip(text) {
 
 // A message's identity: its text and the bytes of its images.
 function keyOf(text, images) {
-  const h = createHash("sha256").update(text);
-  for (const img of images) h.update("\0").update(String(img?.data ?? ""));
+  // Length-prefixed, so text and image data can't run into each other.
+  const h = createHash("sha256").update(`${text.length}:`).update(text);
+  for (const img of images) {
+    const data = String(img?.data ?? "");
+    h.update(`${data.length}:`).update(data);
+  }
   return h.digest("hex");
 }
 
@@ -537,7 +553,10 @@ export function bridgeVersion(bridge = bridgePath()) {
       return resolve(null);
     }
     const timer = setTimeout(() => safe(() => child.kill()), AUDIT_MS);
-    child.on("error", () => resolve(null));
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve(null);
+    });
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (d) => (out += d));
     child.on("close", () => {
@@ -552,14 +571,16 @@ export function bridgeVersion(bridge = bridgePath()) {
 // Runs `rogue-hook pi <event>` with the payload on stdin. Never rejects.
 export function runHook(event, payload, ms, signal, bridge = bridgePath()) {
   if (bridge.error) return Promise.resolve({ answer: {}, warning: bridge.error });
+  if (signal?.aborted) return Promise.resolve({ answer: {} });
   return new Promise((resolve) => {
     let out = "";
     let done = false;
+    const onAbort = () => stop();
     const finish = (res) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      signal?.removeEventListener?.("abort", stop);
+      signal?.removeEventListener?.("abort", onAbort);
       resolve(res);
     };
     let child;
@@ -578,7 +599,7 @@ export function runHook(event, payload, ms, signal, bridge = bridgePath()) {
       finish({ answer: {}, warning });
     };
     const timer = setTimeout(() => stop("Rogue Security did not answer in time, so Pi went ahead."), ms);
-    signal?.addEventListener?.("abort", () => stop(), { once: true });
+    signal?.addEventListener?.("abort", onAbort, { once: true });
     child.on("error", () => finish({ answer: {}, warning: "Rogue Security is off: rogue-hook did not start." }));
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (d) => {

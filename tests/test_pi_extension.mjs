@@ -1,6 +1,6 @@
 // Rogue's Pi extension against a fake Pi and a fake bridge: node --test tests/test_pi_extension.mjs
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -209,6 +209,13 @@ test("a command the person runs with ! is checked as bash", async () => {
   assert.equal(await h2.user_bash({ command: "ls" }, c2), undefined);
 });
 
+test("a ! command cancelled while Rogue checks it never runs", async () => {
+  const { handlers, ctx } = load({ PreToolUse: () => ((ctx.signal = { aborted: true }), {}) });
+  const out = await handlers.user_bash({ command: "cat .env" }, ctx);
+  assert.equal(out.result.cancelled, true);
+  assert.equal(out.result.exitCode, 1);
+});
+
 test("SessionStart instructions go in their own system prompt section", async () => {
   const { handlers, ctx } = load({ SessionStart: { hookSpecificOutput: { additionalContext: "Follow policy X" } } });
   await handlers.session_start({ reason: "startup" }, ctx);
@@ -344,6 +351,19 @@ test("the bridge gets the payload, the family, the event and the plugin root", {
   assert.deepEqual(res.answer, { decision: "block", reason: "r" });
   assert.equal(readFileSync(`${b.bin}.in`, "utf8"), '{"prompt":"x"}');
   assert.equal(readFileSync(`${b.bin}.args`, "utf8").trim(), `pi UserPromptSubmit ${join(h, ".rogue", "plugins", "pi")}`);
+});
+
+test("a bridge call leaves no abort listener behind, and a cancelled call runs nothing", { skip: !posix }, async () => {
+  const h = home();
+  bridge(h, `touch "$0.ran"; echo '{}'`);
+  const b = bridgePath(h);
+  let listeners = 0;
+  const signal = { aborted: false, addEventListener: () => listeners++, removeEventListener: () => listeners-- };
+  await runHook("Stop", "{}", 5000, signal, b);
+  assert.equal(listeners, 0);
+  rmSync(`${b.bin}.ran`);
+  await runHook("Stop", "{}", 5000, { aborted: true }, b);
+  assert.equal(existsSync(`${b.bin}.ran`), false);
 });
 
 test("a failing, garbled or slow bridge answers nothing", { skip: !posix }, async () => {
