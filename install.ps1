@@ -897,6 +897,10 @@ if ($hasClaude -and -not (Get-Command git -ErrorAction SilentlyContinue)) {
 
 Configure-Credentials
 
+# Agents installed from a release archive. Auto-detected, a failed install only warns and
+# the agent is skipped; an explicitly requested one fails the run once the rest are done.
+$failed = @()
+
 # Install through each agent's CLI marketplace (cross-platform; same monorepo for
 # both — Claude reads .claude-plugin/marketplace.json, Codex reads
 # .agents/plugins/marketplace.json; marketplace `rogue-marketplace` + plugin
@@ -960,6 +964,7 @@ if ($hasCursor) {
         Add-NativeRoot $dest
         Warn2 'Fully quit and reopen Cursor, then run /rogue:status to verify.'
     } catch {
+        if ($Cursor) { $failed += 'Cursor' }
         Warn2 "Cursor plugin not installed ($($_.Exception.Message)). If the asset isn't published yet, re-run the installer once it is."
     } finally {
         Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
@@ -1004,6 +1009,7 @@ if ($hasGemini) {
         Add-NativeRoot ([IO.Path]::Combine($env:USERPROFILE, '.gemini', 'extensions', $PluginName))
         Warn2 'Gemini skips untrusted hooks - open /hooks in Gemini CLI and trust the Rogue entries once, then restart Gemini CLI.'
     } catch {
+        if ($Gemini) { $failed += 'Gemini' }
         Warn2 "Gemini extension not installed ($($_.Exception.Message)). If the asset isn't published yet, re-run the installer once it is."
     } finally {
         if ($null -eq $prevGeminiTrust) {
@@ -1079,6 +1085,7 @@ if ($hasAntigravity) {
         }
         Warn2 'Fully quit and reopen Antigravity, then run /rogue:status to verify.'
     } catch {
+        if ($Antigravity) { $failed += 'Antigravity' }
         Warn2 "Antigravity plugin not installed ($($_.Exception.Message)). If the asset isn't published yet, re-run the installer once it is."
     } finally {
         Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
@@ -1116,6 +1123,7 @@ if ($hasKiro) {
         Warn2 'Kiro loads hooks at start: restart the IDE and open a new kiro-cli chat. IDE hooks never run in an untrusted workspace.'
         Log "Verify with: powershell -NoProfile -ExecutionPolicy Bypass -File `"$pluginDir\scripts\status.ps1`""
     } catch {
+        if ($Kiro) { $failed += 'Kiro' }
         Warn2 "Kiro plugin not installed ($($_.Exception.Message)). If the asset isn't published yet, re-run the installer once it is."
     } finally {
         Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
@@ -1145,6 +1153,7 @@ if ($hasMuse) {
         Add-NativeRoot ([IO.Path]::Combine($env:USERPROFILE, '.rogue', 'plugins', 'muse'))
         Log "Verify with: powershell -NoProfile -ExecutionPolicy Bypass -File `"$env:USERPROFILE\.rogue\plugins\muse\scripts\install.ps1`" -Status"
     } catch {
+        if ($Muse) { $failed += 'Muse' }
         Warn2 "Muse hooks not installed ($($_.Exception.Message)). If the asset isn't published yet, re-run the installer once it is."
     } finally {
         Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
@@ -1174,7 +1183,7 @@ if ($hasCortex) {
         Add-NativeRoot ([IO.Path]::Combine($cortexDir, 'plugins', 'rogue-security'))
         Log 'Start a new Cortex Code CLI or Desktop session to verify hooks.'
     } catch {
-        if ($Cortex) { throw }
+        if ($Cortex) { $failed += 'Cortex' }
         Warn2 "Cortex Code hooks not installed ($($_.Exception.Message)). If the asset isn't published yet, re-run the installer once it is."
     } finally {
         Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
@@ -1202,7 +1211,7 @@ if ($hasGrokBuild) {
         Ok 'Grok CLI hooks installed'
         Warn2 'Interactive grok sessions run these hooks only in folders you trust (/hooks-trust); grok -p and your home folder count as trusted.'
     } catch {
-        if ($GrokBuild) { throw }
+        if ($GrokBuild) { $failed += 'GrokBuild' }
         Warn2 "Grok CLI hooks not installed ($($_.Exception.Message)). If the asset isn't published yet, re-run the installer once it is."
     } finally {
         Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
@@ -1283,6 +1292,9 @@ if ($hasCopilot) {
 }
 
 Install-NativeBridge $nativeRoots
+if ($failed) {
+    Die "Rogue was not installed for: $($failed -join ', '). Other selected agents were processed; fix the errors above and retry."
+}
 
 Write-Host @"
 

@@ -4,8 +4,8 @@
 # The release-signing workflow fills ROGUE_PINNED_RELEASE and ROGUE_PINNED_SHA256 by
 # text substitution, so this test pins a copy the same way (sed on the two lines) and
 # runs it for real under a temporary HOME: a fake curl records each URL and serves a
-# locally built Muse tarball whose installer leaves a marker, and fake claude, codex and
-# copilot CLIs record their arguments.
+# locally built Muse tarball whose installer leaves a marker, a tar wrapper records each
+# extraction, and fake claude, codex and copilot CLIs record their arguments.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -36,8 +36,9 @@ cat > "$BIN/fake-plugin-cli" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >> "$HOME/$(basename "$0").log"
 STUB
+printf '#!/bin/sh\necho "$*" >> "$HOME/tar.log"\nexec %s "$@"\n' "$(command -v tar)" > "$BIN/tar"
 printf '#!/bin/sh\n' > "$BIN/muse"
-chmod +x "$BIN/curl" "$BIN/fake-plugin-cli" "$BIN/muse"
+chmod +x "$BIN/curl" "$BIN/fake-plugin-cli" "$BIN/muse" "$BIN/tar"
 for cli in claude codex copilot; do ln -s fake-plugin-cli "$BIN/$cli"; done
 
 STAGE="$WORK/stage/rogue-plugin-muse/scripts"; mkdir -p "$STAGE"
@@ -57,13 +58,14 @@ run() { # run <script> <home> [flag ...]; extra env comes from the caller's pref
   local script="$1" home="$2"; shift 2
   mkdir -p "$home"
   set +e
-  ( cd "$home" && env PATH="$BIN:$PATH" HOME="$home" TARBALL="$TARBALL" NO_COLOR=1 \
+  ( cd "$home" && env PATH="${RUN_PATH:-$BIN:$PATH}" HOME="$home" TARBALL="$TARBALL" NO_COLOR=1 \
       ROGUE_NON_INTERACTIVE=1 ROGUE_API_KEY=test-key ROGUE_NO_STATUSLINE=1 \
       ROGUE_PLUGIN_VERSION="${PLUGIN_VERSION:-}" bash "$script" "$@" ) > "$OUT" 2>&1
   LAST_RC=$?
   set -e
 }
 installed() { [ -f "$1/muse-installed" ] && echo yes || echo no; }
+extracted() { [ -s "$1/tar.log" ] && echo yes || echo no; }
 
 # The two lines exist exactly once, in the spelling the workflow substitutes.
 check "install.sh has one empty ROGUE_PINNED_RELEASE line" 1 "$(grep -cx 'ROGUE_PINNED_RELEASE=""' "$REPO/install.sh")"
@@ -85,6 +87,7 @@ H="$WORK/mismatch"
 run "$WORK/bad.sh" "$H" --muse
 [ "$LAST_RC" != 0 ] && ok "exits non-zero" || bad "exits non-zero" "exited 0"
 check "installs nothing" no "$(installed "$H")"
+check "never extracts it" no "$(extracted "$H")"
 check "names the mismatch" 1 "$(grep -c 'rogue-plugin-muse.tar.gz does not match the SHA-256 pinned for release r2099.01.01' "$OUT" || :)"
 
 echo "== pinned, no pair for the archive"
@@ -93,7 +96,25 @@ H="$WORK/nopair"
 run "$WORK/nopair.sh" "$H" --muse
 [ "$LAST_RC" != 0 ] && ok "exits non-zero" || bad "exits non-zero" "exited 0"
 check "installs nothing" no "$(installed "$H")"
+check "never extracts it" no "$(extracted "$H")"
 check "names the refusal" 1 "$(grep -c 'rogue-plugin-muse.tar.gz has no pinned SHA-256 in release r2099.01.01' "$OUT" || :)"
+H="$WORK/nopair-cursor"
+run "$WORK/nopair.sh" "$H" --cursor
+[ "$LAST_RC" != 0 ] && ok "an explicit --cursor exits non-zero" || bad "an explicit --cursor exits non-zero" "exited 0"
+check "...never extracts it" no "$(extracted "$H")"
+check "...names the refusal" 1 "$(grep -c 'rogue-plugin-cursor.tar.gz has no pinned SHA-256 in release r2099.01.01' "$OUT" || :)"
+echo "== pinned, no pair, auto-detected"
+# The pin names no archive, so an agent the host itself shows (Cortex Code.app) is refused too.
+pin "$WORK/nopairs.sh" r2099.01.01 "rogue-plugin-none.tar.gz=$GOOD"
+H="$WORK/nopair-auto"
+mkdir -p "$H/.cursor"
+# No host agent CLIs on PATH: the fakes, Cursor's ~/.cursor and Muse are detected.
+RUN_PATH="$BIN:/usr/bin:/bin" run "$WORK/nopairs.sh" "$H"
+check "skips them and exits 0" 0 "$LAST_RC"
+check "installs and extracts nothing" nono "$(installed "$H")$(extracted "$H")"
+for a in cursor muse; do
+  check "names the $a refusal" 1 "$(grep -c "rogue-plugin-$a.tar.gz has no pinned SHA-256" "$OUT" || :)"
+done
 
 echo "== unpinned (as shipped)"
 H="$WORK/latest"
