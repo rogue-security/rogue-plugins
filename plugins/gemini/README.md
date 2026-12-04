@@ -44,12 +44,12 @@ response from `AfterAgent`.
 
 ## Install
 
-The extension is distributed from the [`rogue-plugins`](https://github.com/qualifire-dev/rogue-plugins)
+The extension is distributed from the [`rogue-plugins`](https://github.com/rogue-security/rogue-plugins)
 monorepo. The one-line installer detects Gemini CLI and installs it alongside
 any other Rogue coding-agent plugins:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/qualifire-dev/rogue-plugins/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/rogue-security/rogue-plugins/main/install.sh | bash
 ```
 
 Then, inside Gemini CLI:
