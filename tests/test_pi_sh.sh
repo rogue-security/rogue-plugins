@@ -90,6 +90,8 @@ mkdir -p "$H/.pi/agent/extensions"; : > "$H/.pi/agent/extensions/index.ts"
 check "an extensions index.ts that hides Rogue's file installs nothing" 'install "$H" 2>&1 | grep -q "Pi would skip" && [ ! -e "$H/.rogue/bin/rogue-hook" ] && [ ! -e "$H/.pi/agent/extensions/rogue-security.js" ]'
 H="$(newhome 10)"
 check "an ignore file that leaves Rogue's file out fails --status" 'install "$H" && X="$H/.pi/agent/extensions" && printf "%s\n" "# x" "*.js" > "$X/.gitignore" && ! install "$H" --status && printf "%s\n" "!rogue-security.js" > "$X/.fdignore" && install "$H" --status && printf "%s\n" "other/rogue-security.js" "/rogue-*.js  " > "$X/.fdignore" && ! install "$H" --status'
+H="$(newhome 11)"
+check "without node, a package.json that may list Pi extensions fails --status" 'install "$H" && X="$H/.pi/agent/extensions" && echo "{\"name\":\"x\"}" > "$X/package.json" && install "$H" --status && echo "{\"pi\":{\"extensions\":[]}}" > "$X/package.json" && ! install "$H" --status'
 NODE="$(command -v node)"
 if [ -n "$NODE" ]; then
   H="$(newhome 9)"; X="$H/.pi/agent/extensions"
