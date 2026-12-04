@@ -165,6 +165,10 @@ if (-not (Test-AutoUpdateOff)) { Ok 'machine-keyed: the last .rogue-env assignme
 else { Bad 'machine-keyed: the last .rogue-env assignment wins' 'reported off' }
 Remove-Item -LiteralPath $userEnv -Force
 [IO.File]::WriteAllText($machine, "export ROGUE_API_KEY=machine-key`nexport ROGUE_AUTO_UPDATE=1`n", $utf8)
+[IO.File]::WriteAllText($machine, "export ROGUE_API_KEY=machine-key`nexport ROGUE_AUTO_UPDATE='0' # paused`n", $utf8)
+if (Test-AutoUpdateOff) { Ok 'machine-keyed: a trailing comment in the machine file keeps the opt-out' }
+else { Bad 'machine-keyed: a trailing comment in the machine file keeps the opt-out' 'reported on' }
+[IO.File]::WriteAllText($machine, "export ROGUE_API_KEY=machine-key`nexport ROGUE_AUTO_UPDATE=1`n", $utf8)
 $env:ROGUE_AUTO_UPDATE = '0'
 if (Test-AutoUpdateOff) { Ok "machine-keyed: process ROGUE_AUTO_UPDATE=0 beats the machine file's 1" }
 else { Bad "machine-keyed: process ROGUE_AUTO_UPDATE=0 beats the machine file's 1" 'reported on' }
