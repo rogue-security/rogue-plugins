@@ -126,7 +126,9 @@ function ReadEnvVar {
 # env or a trusted %USERPROFILE%\.rogue-env holds even when an earlier file supplied the key.
 # As when sourced, that file's last assignment wins and may carry a trailing comment.
 function Test-AutoUpdateOff {
-    if ((ReadEnvVar 'ROGUE_AUTO_UPDATE') -eq '0' -or $env:ROGUE_AUTO_UPDATE -eq '0') { return $true }
+    # The selected env file's value can carry a trailing comment too.
+    $selected = ((ReadEnvVar 'ROGUE_AUTO_UPDATE') -replace '\s+#.*$', '').Trim().Trim("'").Trim('"')
+    if ($selected -eq '0' -or $env:ROGUE_AUTO_UPDATE -eq '0') { return $true }
     function Read-RogueEnvFile { param([string]$Path) }
     if ($env:CLAUDE_PLUGIN_ROOT) {
         try { . ([scriptblock]::Create((Get-Content -Raw -LiteralPath (Join-Path $env:CLAUDE_PLUGIN_ROOT 'scripts/env-file.ps1') -ErrorAction Stop))) } catch {}
