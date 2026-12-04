@@ -17,6 +17,8 @@ const SHUTDOWN_MS = 3_000;
 const MAX_FIELD = 256 * 1024;
 const MAX_STDOUT = 1024 * 1024;
 const BLOCKED = "Blocked by Rogue Security";
+// A check the user cancelled (Esc) has no answer: the message stays unjudged for the next gate.
+const CANCELLED = Symbol("cancelled");
 
 export default function rogueSecurity(pi, deps = {}) {
   const run = deps.run ?? runHook;
@@ -34,6 +36,7 @@ export default function rogueSecurity(pi, deps = {}) {
       lastReply: "",
       passed: [],
       settled: new Set(),
+      notices: new Set(),
       blocked: new Map(),
       inputs: new Map(),
       steers: new Map(),
@@ -92,6 +95,7 @@ export default function rogueSecurity(pi, deps = {}) {
       { prompt: clip(text), prompt_source: source, image_count: images, ...(big && { truncated: true }) },
       BLOCKING_MS,
     );
+    if (ctx?.signal?.aborted) return CANCELLED;
     // A killed session answers with both a block and continue:false; the kill also stops the run.
     const stop = killed(ctx, answer);
     if (stop) return stop;
@@ -133,7 +137,9 @@ export default function rogueSecurity(pi, deps = {}) {
       const text = typeof event.text === "string" ? event.text : "";
       // Only `interactive` is typed by a person; Rogue gives override authority to nothing else.
       const images = Array.isArray(event.images) ? event.images : [];
-      if (await judge(ctx, text, event.source, images.length)) return { action: "handled" };
+      const reason = await judge(ctx, text, event.source, images.length);
+      if (reason === CANCELLED) return { action: "continue" };
+      if (reason) return { action: "handled" };
       session.passed.push(keyOf(text, images));
     } catch {
       // fail open
@@ -155,8 +161,9 @@ export default function rogueSecurity(pi, deps = {}) {
     if (m?.role !== "user" && m?.role !== "custom") return undefined;
     try {
       const text = messageText(m);
-      if (text.startsWith(`[${BLOCKED}`)) return undefined;
       const key = messageKey(m);
+      // Only a notice this extension stored is skipped; a message that merely looks like one is judged.
+      if (session.notices.has(key)) return undefined;
       // The message `input` allowed, stored as typed. One stored differently (an expanded /template)
       // is judged as stored, and its pass is spent.
       const i = m.role === "user" ? session.passed.indexOf(key) : -1;
@@ -165,9 +172,13 @@ export default function rogueSecurity(pi, deps = {}) {
       } else {
         if (m.role === "user") session.passed.shift();
         const reason = await judge(ctx, text, m.role === "custom" ? "custom" : "expanded", imageCount(m));
+        if (reason === CANCELLED) return undefined;
         if (reason) {
           safe(() => ctx.abort());
-          return { message: { ...m, content: notice(reason) } };
+          const stored = { ...m, content: notice(reason) };
+          session.notices.add(messageKey(stored));
+          session.settled.add(messageKey(stored));
+          return { message: stored };
         }
       }
       session.settled.add(key);
@@ -183,12 +194,18 @@ export default function rogueSecurity(pi, deps = {}) {
   pi.on("context", async (event, ctx) => {
     try {
       const messages = Array.isArray(event.messages) ? event.messages : [];
+      let cancelled = false;
       for (const m of messages) {
         if (m?.role !== "user" && m?.role !== "custom") continue;
         const text = messageText(m);
         const key = messageKey(m);
-        if (session.settled.has(key) || session.blocked.has(key) || text.startsWith(`[${BLOCKED}`)) continue;
+        if (session.settled.has(key) || session.blocked.has(key)) continue;
         const reason = await judge(ctx, text, m.role === "custom" ? "custom" : "expanded", imageCount(m));
+        // A cancelled check ends the checks; what is still unjudged is judged again before the next request.
+        if (reason === CANCELLED) {
+          cancelled = true;
+          break;
+        }
         if (reason) {
           session.blocked.set(key, reason);
           safe(() => ctx.abort());
@@ -196,11 +213,12 @@ export default function rogueSecurity(pi, deps = {}) {
           session.settled.add(key);
         }
       }
-      if (session.blocked.size === 0) return undefined;
+      if (session.blocked.size === 0 && !cancelled) return undefined;
       let changed = false;
       const out = messages.map((m) => {
         if (m?.role !== "user" && m?.role !== "custom") return m;
-        const reason = session.blocked.get(messageKey(m));
+        const key = messageKey(m);
+        const reason = session.blocked.get(key) ?? (cancelled && !session.settled.has(key) ? "the check was cancelled" : null);
         if (!reason) return m;
         changed = true;
         return { ...m, content: notice(reason) };
@@ -329,17 +347,22 @@ export default function rogueSecurity(pi, deps = {}) {
       if (event.parentToolCallId && response.truncated) return withheld("the tool output is too large to check");
       const steers = [...queued];
       if (answer?.decision === "block" && typeof answer.reason === "string") steers.push(answer.reason);
-      if (steers.length === 0) return undefined;
+      // The model reads content; past the cap it gets only the part Rogue checked.
+      const clipped = !event.parentToolCallId && messageText(event).length > MAX_FIELD;
+      if (steers.length === 0 && !clipped) return undefined;
       // A nested call's script reads its typed result, so the steer waits for the calling tool's result.
       if (event.parentToolCallId) {
         const parent = session.steers.get(event.parentToolCallId) ?? [];
         session.steers.set(event.parentToolCallId, [...parent, ...steers]);
         return undefined;
       }
+      const content = clipped
+        ? [{ type: "text", text: response.text }, ...(event.content ?? []).filter((b) => b?.type === "image")]
+        : (event.content ?? []);
       // Pi drops structuredContent from a result that replaces content without it.
       return {
-        content: [...(event.content ?? []), ...steers.map((text) => ({ type: "text", text }))],
-        ...(event.structuredContent !== undefined && { structuredContent: event.structuredContent }),
+        content: [...content, ...steers.map((text) => ({ type: "text", text }))],
+        ...(event.structuredContent !== undefined && !clipped && { structuredContent: event.structuredContent }),
       };
     } catch {
       // fail open

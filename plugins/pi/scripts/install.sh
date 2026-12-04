@@ -57,7 +57,7 @@ load_credentials() {
 }
 
 if [ "$MODE" = --status ]; then
-  usable_bridge || die "No usable rogue-hook $MIN_BRIDGE+ at $BIN (found: $(bridge_version || true))."
+  usable_bridge || die "No usable rogue-hook $MIN_BRIDGE+ at $BIN: missing, older, or writable by someone else."
   [ -r "$ROOT/plugin.json" ] || die "Missing $ROOT/plugin.json"
   [ -f "$EXT" ] || die "Missing $EXT"
   [ "$(sha256 "$EXT")" = "$(sha256 "$ROOT/rogue-security.js")" ] || die "$EXT was modified; run the installer again."
@@ -96,7 +96,8 @@ install_bridge() {
   [ -n "$want" ] || die "rogue-hook.json pins no sha256 for $platform"
   command -v curl >/dev/null 2>&1 || die "curl is required."
   base="${ROGUE_BASE_URL:-https://api.rogue.security}"
-  answer="$(curl -sS --max-time 30 -w ' %{http_code}' -H "x-rogue-api-key: $ROGUE_API_KEY" \
+  # The key goes through stdin so it never shows in the process list.
+  answer="$(printf 'x-rogue-api-key: %s\n' "$ROGUE_API_KEY" | curl -sS --max-time 30 -w ' %{http_code}' -H @- \
     "${base%/}/api/v1/hooks/download?version=$version&os=$os&arch=$arch")" || die "Cannot reach ${base%/}"
   case "${answer##* }" in
     2??) answer="${answer% *}" ;;
