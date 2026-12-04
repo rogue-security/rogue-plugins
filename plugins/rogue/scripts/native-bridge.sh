@@ -105,7 +105,8 @@ rogue_native_handoff() {
       [ -f "$_rn_probe" ] && [ ! -L "$_rn_probe" ] || return 0
       [ "$(stat -f '%u %Lp %f' "$_rn_probe" 2>/dev/null)" = "0 666 0" ] || return 0
       _rn_err=$( { : >> "$_rn_probe"; } 2>&1 ) && return 0
-      case "$_rn_err" in *"Operation not permitted"*) ;; *) return 0 ;; esac
+      # EPERM in every /bin/sh that macOS offers (bash, dash, zsh).
+      case "$_rn_err" in *[Oo]"peration not permitted"*) ;; *) return 0 ;; esac
     fi
     shift 2
     ROGUE_PLUGIN_ROOT="$_rn_root"; export ROGUE_PLUGIN_ROOT
