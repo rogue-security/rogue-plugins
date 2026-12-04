@@ -37,11 +37,16 @@ fs.mkdirSync(EMPTY, { recursive: true });
 // the release's signature when one is set.
 let blob = Buffer.alloc(0);
 let signature = "";
+let notFound = "";
 let requests = [];
 const server = http.createServer((req, res) => {
   req.resume();
   if (req.method === "POST") return res.end("{}");
   requests.push(`${req.url} key=${req.headers["x-rogue-api-key"]}`);
+  if (req.url.startsWith("/api/v1/hooks/download?") && notFound) {
+    res.statusCode = 404;
+    return res.end(JSON.stringify({ error: notFound }));
+  }
   if (req.url.startsWith("/api/v1/hooks/download?")) {
     const url = `http://127.0.0.1:${server.address().port}/blob?X-Amz-Signature=abc&X-Amz-Expires=300`;
     return res.end(JSON.stringify(signature ? { url, signature } : { url }));
@@ -357,6 +362,25 @@ test("a binary that reports another version is not installed", posix, async () =
 test("a failed attempt is not retried inside the retry interval", posix, async () => {
   await install({ ROGUE_NATIVE_BRIDGE_RETRY: "900" });
   assert.deepEqual(requests, []);
+});
+
+test("the route's two 404s: an organization it does not serve, and a release it does not have", posix, async () => {
+  fs.rmSync(BIN, { force: true });
+  stub("0.5.0");
+  pin("0.5.0", sha(blob));
+  const outcome = path.join(WORK, "outcome");
+  try {
+    notFound = "No hook binary for this organization";
+    await install({ ROGUE_NATIVE_BRIDGE_OUTCOME: outcome });
+    assert.equal(installed(), false);
+    assert.equal(fs.readFileSync(outcome, "utf8"), "not served to this organization; the script bridge handles events\n");
+    notFound = "No hook binary for this version and platform";
+    await install({ ROGUE_NATIVE_BRIDGE_OUTCOME: outcome });
+    assert.equal(installed(), false);
+    assert.match(fs.readFileSync(outcome, "utf8"), new RegExp(`^release 0\\.5\\.0 not found for ${PLATFORM};`));
+  } finally {
+    notFound = "";
+  }
 });
 
 test("no API key installs nothing", posix, async () => {

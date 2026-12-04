@@ -302,24 +302,72 @@ check "no signature from the route: nothing installed" "absent" "$(installed)"
 contains "log reports it" "cannot install $BIN" "$(tail -n 1 "$HOME/.rogue/hook-binary.log")"
 check "no temp file left" "" "$(staged)"
 
+echo "every plugin pins one rogue-hook, and one that sends Claude's Remote Control header"
+PINNED="$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$REPO"/plugins/*/rogue-hook.json | sort -u)"
+check "one version across plugins" "1" "$(printf '%s\n' "$PINNED" | wc -l | tr -d ' ')"
+# 0.2.0 is the first release that sends x-rogue-remote-control (FIRE-3496).
+check "0.2.0 or later" "0.2.0" "$(printf '0.2.0\n%s\n' "$PINNED" | sort -V | head -n 1)"
+
+# Sources install.sh, runs the snippet (it names the plugin roots this run installed), then the
+# bootstrap. Prints what install.sh printed.
+bootstrap() { # <snippet>
+  rm -f "$BIN" "$HOME/.rogue/.native-bridge-attempt"
+  : > "$SRV/requests"
+  env ROGUE_API_KEY='' ROGUE_BASE_URL='' ROGUE_INSTALL_LIB_ONLY=1 REPO="$REPO" PLUGIN="$PLUGIN" WORK="$WORK" \
+    bash -c '. "$REPO/install.sh"; '"$1"'; install_native_bridge' 2>&1
+}
+
 echo "install.sh installs the binary from the pin of a plugin it installed"
 stub 0.1.0
 pin 0.1.0 "$(sha "$SRV/blob")"
-rm -f "$BIN" "$HOME/.rogue/.native-bridge-attempt"
-OUT="$(env ROGUE_API_KEY='' ROGUE_BASE_URL='' ROGUE_INSTALL_LIB_ONLY=1 \
-  bash -c '. "$1/install.sh"; CURSOR_INSTALL_DIR="$2"; install_native_bridge' sh "$REPO" "$PLUGIN" 2>&1)"
+OUT="$(bootstrap 'native_root "$PLUGIN"')"
 check "installed at the fixed path" "rogue-hook 0.1.0" "$(reported)"
 contains "and says so" "Native bridge" "$OUT"
 
 echo "an organization the API does not serve: nothing installed, and install.sh does not warn"
-rm -f "$BIN" "$HOME/.rogue/.native-bridge-attempt"
 touch "$SRV/not-served"
-OUT="$(env ROGUE_API_KEY='' ROGUE_BASE_URL='' ROGUE_INSTALL_LIB_ONLY=1 \
-  bash -c '. "$1/install.sh"; CURSOR_INSTALL_DIR="$2"; install_native_bridge' sh "$REPO" "$PLUGIN" 2>&1)"
+OUT="$(bootstrap 'native_root "$PLUGIN"')"
 check "no binary" "absent" "$(installed)"
 contains "log reports it" "0.1.0: not served to this organization" "$(tail -n 1 "$HOME/.rogue/hook-binary.log")"
 check "install.sh prints nothing" "" "$OUT"
 rm -f "$SRV/not-served"
+
+echo "a release the API does not have: nothing installed, and install.sh warns"
+touch "$SRV/missing"
+OUT="$(bootstrap 'native_root "$PLUGIN"')"
+check "no binary" "absent" "$(installed)"
+contains "log names the release" "0.1.0: release 0.1.0 not found for" "$(tail -n 1 "$HOME/.rogue/hook-binary.log")"
+contains "install.sh warns with this attempt's outcome" "not installed (release 0.1.0 not found for" "$OUT"
+rm -f "$SRV/missing"
+
+echo "only plugins this run installed count, and one whose installer makes no attempt is passed over"
+# A stale Cursor copy from an earlier install, with a pin no download matches.
+STALE="$WORK/stale-cursor"
+cp -R "$PLUGIN" "$STALE"
+sed "s/$(sha "$SRV/blob")/$(printf '%064d' 0)/" "$PLUGIN/rogue-hook.json" > "$STALE/rogue-hook.json"
+# A plugin whose pin names no version: its installer stops before any attempt.
+NOVERSION="$WORK/no-version"
+cp -R "$PLUGIN" "$NOVERSION"
+grep -v '"version"' "$PLUGIN/rogue-hook.json" > "$NOVERSION/rogue-hook.json"
+OUT="$(bootstrap 'CURSOR_INSTALL_DIR="$WORK/stale-cursor"; native_root "$WORK/no-version"; native_root "$PLUGIN"')"
+check "installed from the plugin this run installed" "rogue-hook 0.1.0" "$(reported)"
+check "one download" "1" "$(grep -c '^/api/v1/hooks/download' "$SRV/requests")"
+contains "and says so" "Native bridge" "$OUT"
+
+echo "single-agent installs bootstrap from their own plugin"
+OUT="$(bootstrap 'copilot_install_plugin() { mkdir -p "$HOME/.copilot/installed-plugins/rogue-copilot" && cp -R "$PLUGIN" "$HOME/.copilot/installed-plugins/rogue-copilot/rogue"; }; install_copilot')"
+check "Copilot only" "rogue-hook 0.1.0" "$(reported)"
+OUT="$(bootstrap 'CURSOR_INSTALL_DIR="$WORK/stale-cursor"; codex_install_plugin() { mkdir -p "$HOME/.codex/plugins/cache/rogue-marketplace/rogue" && cp -R "$PLUGIN" "$HOME/.codex/plugins/cache/rogue-marketplace/rogue/9.9.9"; }; install_codex')"
+check "Codex only, beside a stale Cursor copy" "rogue-hook 0.1.0" "$(reported)"
+if command -v node >/dev/null 2>&1; then
+  GEMINI="$WORK/gemini"
+  cp -R "$REPO/plugins/gemini" "$GEMINI"
+  cp "$PLUGIN/rogue-hook.json" "$GEMINI/rogue-hook.json"
+  OUT="$(bootstrap 'gemini_install_extension() { mkdir -p "$HOME/.gemini/extensions" && cp -R "$WORK/gemini" "$HOME/.gemini/extensions/rogue"; }; install_gemini')"
+  check "Gemini only, through its Node installer" "rogue-hook 0.1.0" "$(reported)"
+else
+  echo "  SKIPPED: Gemini only (no node)"
+fi
 
 [ "$fails" -eq 0 ] || { echo "FAIL: $fails check(s)"; exit 1; }
 echo "OK: native bridge hand-off and install"

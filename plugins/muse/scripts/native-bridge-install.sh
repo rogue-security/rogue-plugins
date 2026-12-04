@@ -45,7 +45,11 @@ DEST="$DIR/rogue-hook"
 umask 022
 mkdir -p "$HOME/.rogue" 2>/dev/null || exit 0
 LOG="$HOME/.rogue/hook-binary.log"
-say() { printf '%s rogue-hook %s: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$VERSION" "$1" >> "$LOG" 2>/dev/null; }
+# install.sh sets ROGUE_NATIVE_BRIDGE_OUTCOME to learn this attempt's outcome: other attempts share the log.
+say() {
+  printf '%s rogue-hook %s: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$VERSION" "$1" >> "$LOG" 2>/dev/null
+  [ -z "${ROGUE_NATIVE_BRIDGE_OUTCOME:-}" ] || printf '%s\n' "$1" > "$ROGUE_NATIVE_BRIDGE_OUTCOME" 2>/dev/null
+}
 give_up() { say "$1; the script bridge handles events"; exit 0; }
 
 # One install or update at a time: the binary's own OS file lock, so this never races a
@@ -107,8 +111,14 @@ command -v curl >/dev/null 2>&1 || give_up "no curl"
 BASE="${ROGUE_BASE_URL:-https://api.rogue.security}"
 ANSWER="$(curl -sS --max-time 15 -w ' %{http_code}' -H "x-rogue-api-key: $ROGUE_API_KEY" \
   "${BASE%/}/api/v1/hooks/download?version=$VERSION&os=$OS&arch=$ARCH" 2>/dev/null)"
-# 404: the API does not serve the binary to this organization. install.sh matches this text.
-[ "${ANSWER##* }" = 404 ] && give_up "not served to this organization"
+# The route answers 404 both to an organization it does not serve the binary to and for a release
+# it does not have. Only the first is no fault; install.sh matches its text.
+if [ "${ANSWER##* }" = 404 ]; then
+  case "$ANSWER" in
+    *"for this organization"*) give_up "not served to this organization" ;;
+    *) give_up "release $VERSION not found for $PLATFORM" ;;
+  esac
+fi
 case "${ANSWER##* }" in 2??) ANSWER="${ANSWER% *}" ;; *) ANSWER="" ;; esac
 field() { printf '%s' "$ANSWER" | sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" | head -n 1; }
 URL="$(field url | sed 's/\\u0026/\&/g')"

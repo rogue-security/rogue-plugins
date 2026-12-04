@@ -2,9 +2,10 @@
 Mock of GET /api/v1/hooks/download and the presigned download it points to, for the
 native bridge install tests. Appends "<path> key=<x-rogue-api-key>" per request to
 <dir>/requests and serves <dir>/blob as the binary, with <dir>/signature as the route's
-signature when that file exists. While <dir>/not-served exists, the route answers 404, as it does
-for an organization without the rogue-hook binary. POSTed hook events get {} and are appended
-as "<path> <body>" to <dir>/posts.
+signature when that file exists. While <dir>/not-served exists, the route answers 404 as it does
+for an organization without the rogue-hook binary, and while <dir>/missing exists, the 404 it
+gives for a release it does not have. POSTed hook events get {} and are appended as
+"<path> <body>" to <dir>/posts.
 
 Usage: python3 native_bridge_server.py <port> <dir>
 Port 0 picks a free port; once listening, the server writes the port it got to <dir>/port.
@@ -29,11 +30,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         with open(f"{srv}/requests", "a") as f:
             f.write(f"{self.path} key={self.headers.get('x-rogue-api-key')}\n")
-        if self.path.startswith("/api/v1/hooks/download?") and os.path.exists(f"{srv}/not-served"):
-            self.send_response(404)
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-            return
+        for marker, error in (("not-served", "No hook binary for this organization"),
+                              ("missing", "No hook binary for this version and platform")):
+            if self.path.startswith("/api/v1/hooks/download?") and os.path.exists(f"{srv}/{marker}"):
+                body = json.dumps({"error": error}).encode()
+                self.send_response(404)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
         if self.path.startswith("/api/v1/hooks/download?"):
             answer = {"url": f"http://127.0.0.1:{port}/blob?X-Amz-Signature=abc&X-Amz-Expires=300"}
             if os.path.exists(f"{srv}/signature"):

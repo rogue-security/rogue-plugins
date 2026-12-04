@@ -964,12 +964,14 @@ install_claude() {
     esac
   fi
   claude_install_plugin
+  native_root "$(newest_dir "$HOME/.claude/plugins/cache/$MARKETPLACE_NAME/$PLUGIN_NAME")"
   configure_statusline
 }
 
 install_codex() {
   printf '\n%sRogue Security%s — OpenAI Codex\n' "$C_TEAL" "$C_RESET" >&2
   codex_install_plugin
+  native_root "$(newest_dir "$HOME/.codex/plugins/cache/$MARKETPLACE_NAME/$PLUGIN_NAME")"
   note "Codex skips untrusted hooks — open ${C_DIM}/hooks${C_RESET} in Codex and trust the Rogue entries once."
 }
 
@@ -980,6 +982,7 @@ install_cursor() {
   # prerequisite check. tar/curl (used in cursor_install_plugin) are assumed present.
   # Non-fatal: a failed Cursor install must not abort the run (see cursor_install_plugin).
   if cursor_install_plugin; then
+    native_root "$CURSOR_INSTALL_DIR"
     note "Fully quit and reopen Cursor, then run ${C_DIM}/rogue:status${C_RESET} to verify."
   fi
 }
@@ -988,6 +991,7 @@ install_gemini() {
   printf '\n%sRogue Security%s — Gemini CLI\n' "$C_TEAL" "$C_RESET" >&2
   # Non-fatal: a failed Gemini install must not abort the run (see gemini_install_extension).
   if gemini_install_extension; then
+    native_root "$HOME/.gemini/extensions/$PLUGIN_NAME"
     note "Gemini skips untrusted hooks — open ${C_DIM}/hooks${C_RESET} in Gemini CLI and trust the Rogue entries once."
     note "Then restart Gemini CLI and run ${C_DIM}/setup${C_RESET} (if needed) and ${C_DIM}/status${C_RESET} to verify."
   fi
@@ -997,6 +1001,7 @@ install_antigravity() {
   printf '\n%sRogue Security%s — Google Antigravity\n' "$C_TEAL" "$C_RESET" >&2
   # Non-fatal: a failed Antigravity install must not abort the run (see antigravity_install_plugin).
   if antigravity_install_plugin; then
+    native_root "$HOME/.gemini/config/plugins/$PLUGIN_NAME"
     note "Fully quit and reopen Antigravity, then run ${C_DIM}/rogue:status${C_RESET} to verify."
   fi
 }
@@ -1004,6 +1009,7 @@ install_antigravity() {
 install_copilot() {
   printf '\n%sRogue Security%s — GitHub Copilot CLI\n' "$C_TEAL" "$C_RESET" >&2
   copilot_install_plugin
+  native_root "$HOME/.copilot/installed-plugins/$COPILOT_MARKETPLACE_NAME/$PLUGIN_NAME"
   note "Copilot skips untrusted hooks — open ${C_DIM}/hooks${C_RESET} in Copilot CLI and trust the Rogue entries once."
   # Rogue reaches JetBrains only through Copilot's CLI/Agent provider. The IDE's
   # built-in "Local" agent runs its OWN hook engine, which reads only
@@ -1022,6 +1028,7 @@ install_kiro() {
   # file and the Crew wrappers are still written, and the 2.x gap is named.
   # Non-fatal: a failed Kiro install must not abort the run (see kiro_install_plugin).
   kiro_install_plugin || return 0
+  native_root "$KIRO_PLUGIN_DIR"
   kiro_write_hook_file
   kiro_write_crew_scripts
   if have_cmd node; then
@@ -1050,6 +1057,7 @@ install_muse() {
   local rc=$?
   rm -rf "$tmp"
   [ "$rc" = 0 ] || { warn "Muse hook installation failed."; return 1; }
+  native_root "$HOME/.rogue/plugins/muse"
 }
 
 install_cortex() {
@@ -1068,6 +1076,7 @@ install_cortex() {
   local rc=$?
   rm -rf "$tmp"
   [ "$rc" = 0 ] || { warn "Cortex Code hook installation failed."; return 1; }
+  native_root "${CORTEX_HOME:-${SNOWFLAKE_HOME:-$HOME/.snowflake}/cortex}/plugins/rogue-security"
 }
 
 # ── CLI flags ─────────────────────────────────────────────────────────────────
@@ -1210,27 +1219,44 @@ cortex_detected() { [ -d "/Applications/Cortex Code.app" ] || [ -d "${CORTEX_HOM
 # ── Native bridge ─────────────────────────────────────────────────────────────
 # Installs ~/.rogue/bin/rogue-hook now, from the rogue-hook.json pin of a plugin this run
 # installed, so the first hook event already runs it. Every plugin of a release carries the same
-# pin, so any one will do. Non-fatal: when it fails, the hooks install it on their own.
+# pin, so the first one whose installer makes an attempt will do. Non-fatal: when it fails, the
+# hooks install it on their own.
+
+# The plugin roots this run installed, one per line.
+NATIVE_ROOTS=""
+native_root() { [ -n "$1" ] && [ -d "$1" ] && NATIVE_ROOTS="${NATIVE_ROOTS}$1
+"; return 0; }
+# A plugin CLI's cache keeps a directory per version; the install just wrote the newest.
+newest_dir() { ls -td "$1"/*/ 2>/dev/null | head -n 1 | sed 's:/$::'; }
+
 install_native_bridge() {
-  local pin root
-  for pin in "$CURSOR_INSTALL_DIR/rogue-hook.json" \
-             "$HOME"/.claude/plugins/cache/*/"$PLUGIN_NAME"/*/rogue-hook.json \
-             "$HOME"/.codex/plugins/cache/*/"$PLUGIN_NAME"/*/rogue-hook.json \
-             "$HOME/.gemini/config/plugins/$PLUGIN_NAME/rogue-hook.json" \
-             "$HOME"/.rogue/plugins/*/rogue-hook.json \
-             "${CORTEX_HOME:-${SNOWFLAKE_HOME:-$HOME/.snowflake}/cortex}/plugins/rogue-security/rogue-hook.json"; do
-    root="${pin%/rogue-hook.json}"
-    [ -f "$pin" ] && [ -r "$root/scripts/native-bridge-install.sh" ] || continue
-    ROGUE_NATIVE_BRIDGE_RETRY=0 sh "$root/scripts/native-bridge-install.sh" "$root"
-    if [ -x "$HOME/.rogue/bin/rogue-hook" ]; then
-      ok "Native bridge → ${C_DIM}$HOME/.rogue/bin/rogue-hook${C_RESET}"
-    elif tail -n 1 "$HOME/.rogue/hook-binary.log" 2>/dev/null | grep -q 'not served to this organization'; then
-      :
+  local root outcome
+  outcome="$(mktemp)" || return 0
+  while IFS= read -r root; do
+    [ -n "$root" ] && [ -f "$root/rogue-hook.json" ] || continue
+    : > "$outcome"
+    if [ -r "$root/scripts/native-bridge-install.sh" ]; then
+      ROGUE_NATIVE_BRIDGE_RETRY=0 ROGUE_NATIVE_BRIDGE_OUTCOME="$outcome" \
+        sh "$root/scripts/native-bridge-install.sh" "$root" </dev/null
+    elif [ -r "$root/scripts/native-bridge-install.mjs" ] && have_cmd node; then
+      ROGUE_NATIVE_BRIDGE_RETRY=0 ROGUE_NATIVE_BRIDGE_OUTCOME="$outcome" \
+        node "$root/scripts/native-bridge-install.mjs" "$root" </dev/null
     else
-      warn "The native bridge was not installed (see ~/.rogue/hook-binary.log); the hooks retry on their own."
+      continue
     fi
-    return 0
-  done
+    # An installer that stopped before an attempt (another holds the lock) writes no outcome.
+    if [ -s "$outcome" ] || [ -x "$HOME/.rogue/bin/rogue-hook" ]; then break; fi
+  done <<ROOTS
+$NATIVE_ROOTS
+ROOTS
+  if [ -x "$HOME/.rogue/bin/rogue-hook" ]; then
+    ok "Native bridge → ${C_DIM}$HOME/.rogue/bin/rogue-hook${C_RESET}"
+  elif grep -q 'not served to this organization' "$outcome"; then
+    :
+  elif [ -s "$outcome" ]; then
+    warn "The native bridge was not installed ($(sed 's/;.*//' "$outcome")); the hooks retry on their own."
+  fi
+  rm -f "$outcome"
 }
 
 # ── Dispatch: detect installed agents, install for each ───────────────────────
