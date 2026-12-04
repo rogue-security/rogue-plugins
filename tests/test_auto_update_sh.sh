@@ -62,10 +62,11 @@ run() { # run <manifest-body> [VAR=VALUE ...]
   home="$WORK/home.$$.$RANDOM"
   mkdir -p "$home"
   marker="$home/marker"
+  [ -z "${USER_ENV:-}" ] || { printf '%s\n' "$USER_ENV" > "$home/.rogue-env"; chmod 600 "$home/.rogue-env"; }
   env -i PATH="$BIN:$PATH" HOME="$home" MARKER="$marker" \
     MANIFEST_BODY="$body" CLAUDE_CODE_ENTRYPOINT=cli \
     CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT" "$@" \
-    "$SH" "$SCRIPT" >/dev/null 2>&1
+    "$SH" "${RUN_SCRIPT:-$SCRIPT}" >/dev/null 2>&1
   LAST_LOG="$home/.rogue/auto-update.log"
   [ -f "$marker" ] && echo ran || echo skipped
 }
@@ -118,6 +119,25 @@ echo '{"name":"rogue","version":"1.0.28"}' > "$PLUGIN_ROOT/.claude-plugin/plugin
 [ "$(run "$(M 1.0.29)" ROGUE_PLUGIN_VERSION=r2026.08.20)" = skipped ] \
   && ok "ROGUE_PLUGIN_VERSION pins the install" \
   || bad "ROGUE_PLUGIN_VERSION pins the install" "installer was fetched"
+
+# A machine env file holding the key is read alone, but must not hide the user's
+# opt-out. The copy points /etc/rogue/env into the sandbox, the only way to stage
+# the machine file without root; env-file.sh sits beside it as in the plugin.
+MACHINE="$WORK/machine-env"
+COPY="$WORK/copy"; mkdir -p "$COPY"
+cp "$REPO/plugins/rogue/scripts/env-file.sh" "$COPY/"
+sed "s#/etc/rogue/env#$MACHINE#g" "$SCRIPT" > "$COPY/auto-update.sh"
+printf 'export ROGUE_API_KEY=machine-key\n' > "$MACHINE"; chmod 600 "$MACHINE"
+[ "$(RUN_SCRIPT="$COPY/auto-update.sh" USER_ENV='export ROGUE_BASE_URL=http://user.invalid' run "$(M 1.0.29)")" = ran ] \
+  && ok "machine-keyed: updates when nothing opts out" \
+  || bad "machine-keyed: updates when nothing opts out" "installer was not fetched"
+[ "$(RUN_SCRIPT="$COPY/auto-update.sh" USER_ENV='export ROGUE_AUTO_UPDATE=0' run "$(M 1.0.29)")" = skipped ] \
+  && ok "machine-keyed: ~/.rogue-env ROGUE_AUTO_UPDATE=0 disables the updater" \
+  || bad "machine-keyed: ~/.rogue-env ROGUE_AUTO_UPDATE=0 disables the updater" "installer was fetched"
+printf 'export ROGUE_API_KEY=machine-key\nexport ROGUE_AUTO_UPDATE=1\n' > "$MACHINE"
+[ "$(RUN_SCRIPT="$COPY/auto-update.sh" run "$(M 1.0.29)" ROGUE_AUTO_UPDATE=0)" = skipped ] \
+  && ok "machine-keyed: process ROGUE_AUTO_UPDATE=0 beats the machine file's 1" \
+  || bad "machine-keyed: process ROGUE_AUTO_UPDATE=0 beats the machine file's 1" "installer was fetched"
 
 # hooks-matcher.ts in rogue-ui whitelists our own updater by matching a repo slug
 # AND one of these env markers. Losing either makes Rogue's own hook read as a

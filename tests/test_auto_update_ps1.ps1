@@ -127,6 +127,44 @@ else { Bad 'installer exit code is returned, not inherited by the updater' "got 
 if (-not $env:ROGUE_INSTALLER_SCRIPT) { Ok 'installer path variable is cleared' }
 else { Bad 'installer path variable is cleared' 'still set' }
 
+# A machine env file holding the key is read alone, but must not hide the user's
+# opt-out. ReadEnvVar and Test-AutoUpdateOff sit past the stand-down, so they are
+# lifted from the source with the machine path pointed into a sandbox, as
+# tests/test_env_first_found.ps1 does.
+$sb = Join-Path ([IO.Path]::GetTempPath()) ('rogue-au-' + [guid]::NewGuid().ToString('N'))
+$sbRoot = Join-Path $sb 'root'
+New-Item -ItemType Directory -Path (Join-Path $sbRoot 'scripts') -Force | Out-Null
+Copy-Item (Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts/shared/env-file.ps1') (Join-Path $sbRoot 'scripts/env-file.ps1')
+$machine = Join-Path $sb 'machine-env'
+$userEnv = Join-Path $sb '.rogue-env'
+$redirected = $raw.Replace("'C:\ProgramData\rogue\env'", "'$machine'")
+if ($redirected -eq $raw) { Bad 'redirects the machine env file' 'literal not found' }
+foreach ($fn in 'ReadEnvVar', 'Test-AutoUpdateOff') {
+    $m = [regex]::Match($redirected, "(?s)\nfunction $fn \{.*?\n\}\r?\n")
+    if (-not $m.Success) { Bad "finds $fn" 'not in the source'; continue }
+    . ([scriptblock]::Create($m.Value))
+}
+$saved = @{}
+foreach ($k in 'USERPROFILE', 'CLAUDE_PLUGIN_ROOT', 'ROGUE_AUTO_UPDATE') { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
+$env:USERPROFILE = $sb
+$env:CLAUDE_PLUGIN_ROOT = $sbRoot
+$env:ROGUE_AUTO_UPDATE = $null
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+[IO.File]::WriteAllText($machine, "export ROGUE_API_KEY=machine-key`n", $utf8)
+[IO.File]::WriteAllText($userEnv, "export ROGUE_BASE_URL=http://user.invalid`n", $utf8)
+if (-not (Test-AutoUpdateOff)) { Ok 'machine-keyed: updates when nothing opts out' }
+else { Bad 'machine-keyed: updates when nothing opts out' 'reported off' }
+[IO.File]::WriteAllText($userEnv, "export ROGUE_AUTO_UPDATE=0`n", $utf8)
+if (Test-AutoUpdateOff) { Ok 'machine-keyed: .rogue-env ROGUE_AUTO_UPDATE=0 disables the updater' }
+else { Bad 'machine-keyed: .rogue-env ROGUE_AUTO_UPDATE=0 disables the updater' 'reported on' }
+Remove-Item -LiteralPath $userEnv -Force
+[IO.File]::WriteAllText($machine, "export ROGUE_API_KEY=machine-key`nexport ROGUE_AUTO_UPDATE=1`n", $utf8)
+$env:ROGUE_AUTO_UPDATE = '0'
+if (Test-AutoUpdateOff) { Ok "machine-keyed: process ROGUE_AUTO_UPDATE=0 beats the machine file's 1" }
+else { Bad "machine-keyed: process ROGUE_AUTO_UPDATE=0 beats the machine file's 1" 'reported on' }
+foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+Remove-Item -Recurse -Force $sb -ErrorAction SilentlyContinue
+
 Write-Host ''
 if ($fails -eq 0) { Write-Host 'auto-update.ps1: all checks passed'; exit 0 }
 Write-Host "auto-update.ps1: $fails failure(s)"; exit 1

@@ -30,6 +30,9 @@ date "+%F %T --- auto-update tick ---"
 # Same env file rule as the hooks. The bundled ${CLAUDE_PLUGIN_ROOT}/env is where
 # compiled/managed plugins pin flags like ROGUE_AUTO_UPDATE=0 or ROGUE_PLUGIN_VERSION.
 # The first trusted env file holding ROGUE_API_KEY is used alone: machine, bundled, user.
+# The opt-out is the exception: ROGUE_AUTO_UPDATE=0 from the process env or a trusted
+# ~/.rogue-env holds even when an earlier file supplied the key.
+_auto_update="${ROGUE_AUTO_UPDATE:-1}"
 _env_lib="$(dirname -- "$0")/env-file.sh"
 if [ -r "$_env_lib" ]; then
   . "$_env_lib"
@@ -38,9 +41,13 @@ if [ -r "$_env_lib" ]; then
       . "$_env_file"; break
     fi
   done
+  if rogue_env_is_trusted "$HOME/.rogue-env" \
+    && grep -Eq "^[[:space:]]*(export[[:space:]]+)?ROGUE_AUTO_UPDATE=[\"']?0[\"']?[[:space:]]*$" "$HOME/.rogue-env"; then
+    _auto_update=0
+  fi
 fi
 
-if [ "${ROGUE_AUTO_UPDATE:-1}" = "0" ]; then
+if [ "${ROGUE_AUTO_UPDATE:-1}" = "0" ] || [ "$_auto_update" = "0" ]; then
   echo "ROGUE_AUTO_UPDATE=0, skipping"
   exit 0
 fi
