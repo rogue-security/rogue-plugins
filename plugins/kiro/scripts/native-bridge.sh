@@ -88,6 +88,8 @@ rogue_native_handoff() {
     _rn_list="/Library/Application Support/RogueManagedState/protected-hook-homes"
     rogue_dir_chain_is_protected "${_rn_list%/*}" || return 0
     rogue_path_is_protected "$_rn_list" 1 || return 0
+    # The extension never sets a flag here; one (uchg) would keep a list it can no longer replace.
+    [ "$(stat -f %f "$_rn_list" 2>/dev/null)" = 0 ] || return 0
     # A list the extension stopped rewriting (it stopped enforcing, or stopped) counts for nothing.
     [ -n "$(find "$_rn_list" -mmin -2 2>/dev/null)" ] || return 0
     grep -Fqx -- "$_rn_home" "$_rn_list" 2>/dev/null || return 0
