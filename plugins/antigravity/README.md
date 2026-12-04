@@ -38,12 +38,12 @@ a flagged model turn is terminated at `PostInvocation`.
 
 ## Install
 
-The plugin is distributed from the [`rogue-plugins`](https://github.com/qualifire-dev/rogue-plugins)
+The plugin is distributed from the [`rogue-plugins`](https://github.com/rogue-security/rogue-plugins)
 monorepo. The one-line installer detects Antigravity and installs it alongside
 any other Rogue coding-agent plugins:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/qualifire-dev/rogue-plugins/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/rogue-security/rogue-plugins/main/install.sh | bash
 ```
 
 This copies the plugin into `~/.gemini/config/plugins/rogue` (the directory

@@ -2,7 +2,7 @@
 #
 # Rogue Security — one-line installer for Claude Code.
 #
-#   curl -fsSL https://raw.githubusercontent.com/qualifire-dev/rogue-plugins/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/rogue-security/rogue-plugins/main/install.sh | bash
 #
 # Installs the Rogue Security AIDR plugin through the official Claude CLI
 # (marketplace add + plugin install), validates and stores your API key,
@@ -19,6 +19,8 @@
 #   ROGUE_ACTOR_EMAIL=...     pre-seed actor identity
 #   ROGUE_ACTOR_NAME=...
 #   ROGUE_PLUGIN_REPO=...     marketplace source (default below)
+#   ROGUE_PLUGIN_VERSION=...  release to install instead of the latest (a signed
+#                             copy of this script pins its own and ignores this)
 #   ROGUE_BASE_URL=...        API base for key validation (default below)
 #   ROGUE_NO_STATUSLINE=1     skip the status-badge setup
 #   NO_COLOR=1                disable ANSI color
@@ -63,7 +65,12 @@ trim_base_url() {
 }
 
 # ── Config ──────────────────────────────────────────────────────────────────
-ROGUE_PLUGIN_REPO="${ROGUE_PLUGIN_REPO:-qualifire-dev/rogue-plugins}"
+ROGUE_PLUGIN_REPO="${ROGUE_PLUGIN_REPO:-rogue-security/rogue-plugins}"
+# Empty here. The release-signing workflow fills both lines by text substitution, so keep
+# each on its own line. A pinned release beats ROGUE_PLUGIN_VERSION and releases/latest;
+# the hashes are space-separated asset=sha256hex pairs, one per archive the release carries.
+ROGUE_PINNED_RELEASE=""
+ROGUE_PINNED_SHA256=""
 ROGUE_BASE_URL_DEFAULT="https://api.rogue.security"
 BASE_URL_EXPLICIT=0
 [ -z "${ROGUE_BASE_URL:-}" ] || BASE_URL_EXPLICIT=1
@@ -123,6 +130,38 @@ ask() { # ask <varname> <prompt> [-s]
 
 have_cmd() { command -v "$1" >/dev/null 2>&1; }
 
+# ── Release archives ──────────────────────────────────────────────────────────
+release_asset_url() { # release_asset_url <asset>
+  local release="${ROGUE_PINNED_RELEASE:-${ROGUE_PLUGIN_VERSION:-}}"
+  if [ -n "$release" ]; then
+    printf 'https://github.com/%s/releases/download/%s/%s' "$ROGUE_PLUGIN_REPO" "$release" "$1"
+  else
+    printf 'https://github.com/%s/releases/latest/download/%s' "$ROGUE_PLUGIN_REPO" "$1"
+  fi
+}
+
+# verify_release_asset <asset> <file>: a no-op unless this copy is pinned. Then an archive
+# the pin does not name is refused (non-zero, so its agent is skipped) and a hash mismatch
+# stops the whole run: the release or the download has been tampered with.
+verify_release_asset() {
+  local asset="$1" file="$2" pair want="" got
+  [ -n "$ROGUE_PINNED_RELEASE" ] || return 0
+  for pair in $ROGUE_PINNED_SHA256; do
+    [ "${pair%%=*}" = "$asset" ] && want="${pair#*=}"
+  done
+  if [ -z "$want" ]; then
+    rm -f "$file"
+    warn "$asset has no pinned SHA-256 in release $ROGUE_PINNED_RELEASE — refusing it."
+    return 1
+  fi
+  got="$(sha256sum "$file" 2>/dev/null || shasum -a 256 "$file" 2>/dev/null)"
+  got="${got%% *}"
+  if [ "$got" != "$want" ]; then
+    rm -f "$file"
+    die "$asset does not match the SHA-256 pinned for release $ROGUE_PINNED_RELEASE (expected $want, got ${got:-no sha256sum or shasum}). Nothing from it was installed."
+  fi
+}
+
 # ── Agent detection (extensible probe) ────────────────────────────────────────
 # main() detects each agent via `have_cmd <bin>` and runs its installer. Add an
 # agent = one detect line in main() + one `<id>_install_plugin` function.
@@ -152,10 +191,16 @@ have_cmd() { command -v "$1" >/dev/null 2>&1; }
 # Kiro has no plugin CLI either: the bridge is copied under ~/.rogue/plugins/kiro and
 # the installer writes the hook files that point Kiro at it (see kiro_install_plugin).
 
+# A pinned copy adds the marketplace at the release tag: Claude and Copilot take
+# owner/repo#ref, Codex takes --ref. A marketplace that is already registered keeps the
+# source it was added with; the refresh below then follows that source.
 add_and_refresh_marketplace() {
-  local cli="$1" refresh_command="$2" marketplace="$3" add_err
-  note "Adding marketplace ${C_DIM}$ROGUE_PLUGIN_REPO${C_RESET}"
-  add_err="$("$cli" plugin marketplace add "$ROGUE_PLUGIN_REPO" 2>&1)" && add_err=""
+  local cli="$1" refresh_command="$2" marketplace="$3" add_err source="$ROGUE_PLUGIN_REPO" ref=""
+  if [ -n "$ROGUE_PINNED_RELEASE" ]; then
+    if [ "$cli" = codex ]; then ref="$ROGUE_PINNED_RELEASE"; else source="$source#$ROGUE_PINNED_RELEASE"; fi
+  fi
+  note "Adding marketplace ${C_DIM}$source${ref:+ --ref $ref}${C_RESET}"
+  add_err="$("$cli" plugin marketplace add "$source" ${ref:+--ref "$ref"} 2>&1)" && add_err=""
   if "$cli" plugin marketplace "$refresh_command" "$marketplace" >/dev/null 2>&1; then
     ok "Marketplace up to date"
   else
@@ -230,11 +275,7 @@ CURSOR_INSTALL_DIR="$HOME/.cursor/plugins/local/${PLUGIN_NAME}"
 cursor_install_plugin() {
   local tmp asset url src
   asset="rogue-plugin-cursor.tar.gz"
-  if [ -n "${ROGUE_PLUGIN_VERSION:-}" ]; then
-    url="https://github.com/${ROGUE_PLUGIN_REPO}/releases/download/${ROGUE_PLUGIN_VERSION}/${asset}"
-  else
-    url="https://github.com/${ROGUE_PLUGIN_REPO}/releases/latest/download/${asset}"
-  fi
+  url="$(release_asset_url "$asset")"
 
   tmp="$(mktemp -d)" || { warn "Could not create a temp dir for the Cursor download."; return 1; }
   # shellcheck disable=SC2064
@@ -245,6 +286,7 @@ cursor_install_plugin() {
     warn "Cursor plugin asset not available yet ($url) — skipping Cursor. Re-run the installer once it's published."
     return 1
   fi
+  verify_release_asset "$asset" "$tmp/p.tar.gz" || return 1
   mkdir -p "$tmp/extract"
   tar -xzf "$tmp/p.tar.gz" -C "$tmp/extract" \
     || { warn "Could not extract the Cursor plugin tarball — skipping Cursor."; return 1; }
@@ -273,11 +315,7 @@ cursor_install_plugin() {
 gemini_install_extension() {
   local tmp asset url src
   asset="rogue-plugin-gemini.tar.gz"
-  if [ -n "${ROGUE_PLUGIN_VERSION:-}" ]; then
-    url="https://github.com/${ROGUE_PLUGIN_REPO}/releases/download/${ROGUE_PLUGIN_VERSION}/${asset}"
-  else
-    url="https://github.com/${ROGUE_PLUGIN_REPO}/releases/latest/download/${asset}"
-  fi
+  url="$(release_asset_url "$asset")"
 
   tmp="$(mktemp -d)" || { warn "Could not create a temp dir for the Gemini download."; return 1; }
   # shellcheck disable=SC2064
@@ -288,6 +326,7 @@ gemini_install_extension() {
     warn "Gemini extension asset not available yet ($url) — skipping Gemini. Re-run the installer once it's published."
     return 1
   fi
+  verify_release_asset "$asset" "$tmp/p.tar.gz" || return 1
   mkdir -p "$tmp/extract"
   tar -xzf "$tmp/p.tar.gz" -C "$tmp/extract" \
     || { warn "Could not extract the Gemini extension tarball — skipping Gemini."; return 1; }
@@ -326,11 +365,7 @@ gemini_install_extension() {
 antigravity_install_plugin() {
   local tmp asset url src ide_dir cli_dir
   asset="rogue-plugin-antigravity.tar.gz"
-  if [ -n "${ROGUE_PLUGIN_VERSION:-}" ]; then
-    url="https://github.com/${ROGUE_PLUGIN_REPO}/releases/download/${ROGUE_PLUGIN_VERSION}/${asset}"
-  else
-    url="https://github.com/${ROGUE_PLUGIN_REPO}/releases/latest/download/${asset}"
-  fi
+  url="$(release_asset_url "$asset")"
 
   tmp="$(mktemp -d)" || { warn "Could not create a temp dir for the Antigravity download."; return 1; }
   # shellcheck disable=SC2064
@@ -341,6 +376,7 @@ antigravity_install_plugin() {
     warn "Antigravity plugin asset not available yet ($url) — skipping Antigravity. Re-run the installer once it's published."
     return 1
   fi
+  verify_release_asset "$asset" "$tmp/p.tar.gz" || return 1
   mkdir -p "$tmp/extract"
   tar -xzf "$tmp/p.tar.gz" -C "$tmp/extract" \
     || { warn "Could not extract the Antigravity plugin tarball — skipping Antigravity."; return 1; }
@@ -431,11 +467,7 @@ KIRO_AGENT_TRIGGERS="agentSpawn userPromptSubmit preToolUse postToolUse stop"
 kiro_install_plugin() {
   local tmp asset url src
   asset="rogue-plugin-kiro.tar.gz"
-  if [ -n "${ROGUE_PLUGIN_VERSION:-}" ]; then
-    url="https://github.com/${ROGUE_PLUGIN_REPO}/releases/download/${ROGUE_PLUGIN_VERSION}/${asset}"
-  else
-    url="https://github.com/${ROGUE_PLUGIN_REPO}/releases/latest/download/${asset}"
-  fi
+  url="$(release_asset_url "$asset")"
 
   tmp="$(mktemp -d)" || { warn "Could not create a temp dir for the Kiro download."; return 1; }
   # shellcheck disable=SC2064
@@ -446,6 +478,7 @@ kiro_install_plugin() {
     warn "Kiro plugin asset not available yet ($url) — skipping Kiro. Re-run the installer once it's published."
     return 1
   fi
+  verify_release_asset "$asset" "$tmp/p.tar.gz" || return 1
   mkdir -p "$tmp/extract"
   tar -xzf "$tmp/p.tar.gz" -C "$tmp/extract" \
     || { warn "Could not extract the Kiro plugin tarball — skipping Kiro."; return 1; }
@@ -982,27 +1015,22 @@ install_cursor() {
   # The Cursor plugin ships dual dispatchers (sh + PowerShell) like Claude/Codex —
   # the matching runtime is the same shell running this installer, so no extra
   # prerequisite check. tar/curl (used in cursor_install_plugin) are assumed present.
-  # Non-fatal: a failed Cursor install must not abort the run (see cursor_install_plugin).
-  if cursor_install_plugin; then
-    note "Fully quit and reopen Cursor, then run ${C_DIM}/rogue:status${C_RESET} to verify."
-  fi
+  # Non-zero on failure; main decides whether that fails the run.
+  cursor_install_plugin || return 1
+  note "Fully quit and reopen Cursor, then run ${C_DIM}/rogue:status${C_RESET} to verify."
 }
 
 install_gemini() {
   printf '\n%sRogue Security%s — Gemini CLI\n' "$C_TEAL" "$C_RESET" >&2
-  # Non-fatal: a failed Gemini install must not abort the run (see gemini_install_extension).
-  if gemini_install_extension; then
-    note "Gemini skips untrusted hooks — open ${C_DIM}/hooks${C_RESET} in Gemini CLI and trust the Rogue entries once."
-    note "Then restart Gemini CLI and run ${C_DIM}/setup${C_RESET} (if needed) and ${C_DIM}/status${C_RESET} to verify."
-  fi
+  gemini_install_extension || return 1
+  note "Gemini skips untrusted hooks — open ${C_DIM}/hooks${C_RESET} in Gemini CLI and trust the Rogue entries once."
+  note "Then restart Gemini CLI and run ${C_DIM}/setup${C_RESET} (if needed) and ${C_DIM}/status${C_RESET} to verify."
 }
 
 install_antigravity() {
   printf '\n%sRogue Security%s — Google Antigravity\n' "$C_TEAL" "$C_RESET" >&2
-  # Non-fatal: a failed Antigravity install must not abort the run (see antigravity_install_plugin).
-  if antigravity_install_plugin; then
-    note "Fully quit and reopen Antigravity, then run ${C_DIM}/rogue:status${C_RESET} to verify."
-  fi
+  antigravity_install_plugin || return 1
+  note "Fully quit and reopen Antigravity, then run ${C_DIM}/rogue:status${C_RESET} to verify."
 }
 
 install_copilot() {
@@ -1024,8 +1052,7 @@ install_kiro() {
   printf '\n%sRogue Security%s — Kiro\n' "$C_TEAL" "$C_RESET" >&2
   # The agent-config merge runs on node; without it the IDE / 3.0 engine hook
   # file and the Crew wrappers are still written, and the 2.x gap is named.
-  # Non-fatal: a failed Kiro install must not abort the run (see kiro_install_plugin).
-  kiro_install_plugin || return 0
+  kiro_install_plugin || return 1
   kiro_write_hook_file
   kiro_write_crew_scripts
   if have_cmd node; then
@@ -1042,14 +1069,11 @@ install_muse() {
   local tmp asset url
   tmp="$(mktemp -d)" || return 1
   asset="rogue-plugin-muse.tar.gz"
-  if [ -n "${ROGUE_PLUGIN_VERSION:-}" ]; then
-    url="https://github.com/${ROGUE_PLUGIN_REPO}/releases/download/${ROGUE_PLUGIN_VERSION}/${asset}"
-  else
-    url="https://github.com/${ROGUE_PLUGIN_REPO}/releases/latest/download/${asset}"
-  fi
+  url="$(release_asset_url "$asset")"
   if ! curl -fsSL --max-time 60 -o "$tmp/plugin.tar.gz" "$url"; then
     rm -rf "$tmp"; warn "Muse plugin download failed. Hooks were not installed."; return 1
   fi
+  verify_release_asset "$asset" "$tmp/plugin.tar.gz" || { rm -rf "$tmp"; return 1; }
   tar -xzf "$tmp/plugin.tar.gz" -C "$tmp" && bash "$tmp/rogue-plugin-muse/scripts/install.sh"
   local rc=$?
   rm -rf "$tmp"
@@ -1060,14 +1084,11 @@ install_cortex() {
   local tmp asset url
   tmp="$(mktemp -d)" || return 1
   asset="rogue-plugin-cortex.tar.gz"
-  if [ -n "${ROGUE_PLUGIN_VERSION:-}" ]; then
-    url="https://github.com/${ROGUE_PLUGIN_REPO}/releases/download/${ROGUE_PLUGIN_VERSION}/${asset}"
-  else
-    url="https://github.com/${ROGUE_PLUGIN_REPO}/releases/latest/download/${asset}"
-  fi
+  url="$(release_asset_url "$asset")"
   if ! curl -fsSL --max-time 60 -o "$tmp/plugin.tar.gz" "$url"; then
     rm -rf "$tmp"; warn "Cortex Code plugin download failed. Hooks were not installed."; return 1
   fi
+  verify_release_asset "$asset" "$tmp/plugin.tar.gz" || { rm -rf "$tmp"; return 1; }
   tar -xzf "$tmp/plugin.tar.gz" -C "$tmp" && bash "$tmp/rogue-plugin-cortex/scripts/install.sh"
   local rc=$?
   rm -rf "$tmp"
@@ -1079,14 +1100,11 @@ install_grok_build() {
   local tmp asset url
   tmp="$(mktemp -d)" || return 1
   asset="rogue-plugin-grok-build.tar.gz"
-  if [ -n "${ROGUE_PLUGIN_VERSION:-}" ]; then
-    url="https://github.com/${ROGUE_PLUGIN_REPO}/releases/download/${ROGUE_PLUGIN_VERSION}/${asset}"
-  else
-    url="https://github.com/${ROGUE_PLUGIN_REPO}/releases/latest/download/${asset}"
-  fi
+  url="$(release_asset_url "$asset")"
   if ! curl -fsSL --max-time 60 -o "$tmp/plugin.tar.gz" "$url"; then
     rm -rf "$tmp"; warn "Grok CLI plugin download failed. Hooks were not installed."; return 1
   fi
+  verify_release_asset "$asset" "$tmp/plugin.tar.gz" || { rm -rf "$tmp"; return 1; }
   tar -xzf "$tmp/plugin.tar.gz" -C "$tmp" && bash "$tmp/rogue-plugin-grok-build/scripts/install.sh" "$@"
   local rc=$?
   rm -rf "$tmp"
@@ -1137,16 +1155,13 @@ install_claude_managed() {
   esac
 
   asset="rogue-plugin-claude.tar.gz"
-  if [ -n "${ROGUE_PLUGIN_VERSION:-}" ]; then
-    url="https://github.com/${ROGUE_PLUGIN_REPO}/releases/download/${ROGUE_PLUGIN_VERSION}/${asset}"
-  else
-    url="https://github.com/${ROGUE_PLUGIN_REPO}/releases/latest/download/${asset}"
-  fi
+  url="$(release_asset_url "$asset")"
   tmp="$(mktemp -d)" || die "Could not create a temp dir."
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
   note "Downloading plugin ${C_DIM}${asset}${C_RESET}"
   curl -fsSL --max-time 60 -o "$tmp/p.tar.gz" "$url" || die "Could not download $url"
+  verify_release_asset "$asset" "$tmp/p.tar.gz" || die "Refusing to install $asset."
   mkdir -p "$tmp/extract"
   tar -xzf "$tmp/p.tar.gz" -C "$tmp/extract" || die "Could not extract $asset."
   src="$(find "$tmp/extract" -type d -path '*/plugins/rogue' | head -1)"
@@ -1298,34 +1313,22 @@ main() {
   # Credentials once — every plugin reads the machine env file, else the shared ~/.rogue-env.
   configure_credentials
 
-  local muse_failed=0 cortex_failed=0 grok_build_failed=0
+  local failed=""
   for a in $agents; do
     case "$a" in
       claude)      install_claude ;;
       codex)       install_codex ;;
-      cursor)      install_cursor ;;
-      gemini)      install_gemini ;;
       copilot)     install_copilot ;;
-      antigravity) install_antigravity ;;
-      kiro)        install_kiro ;;
-      muse)        install_muse || muse_failed=1 ;;
-      # Auto-detected, a failed Cortex install only warns; an explicit --cortex fails the run.
-      cortex)      install_cortex || { [ -n "$WANT" ] && cortex_failed=1; } ;;
-      grok_build)  install_grok_build || { [ -n "$WANT" ] && grok_build_failed=1; } ;;
+      # These install from a release archive. Auto-detected, a failed install only warns
+      # and the agent is skipped; an explicitly requested one fails the run.
+      cursor|gemini|antigravity|kiro|muse|cortex|grok_build)
+        "install_$a" || { [ -n "$WANT" ] && failed="$failed $a"; } ;;
     esac
   done
 
   printf '\n' >&2
-  if [ "$muse_failed" = 1 ]; then
-    warn "Muse hooks were not installed. Other selected agents were processed; fix the Muse error and retry --muse."
-    return 1
-  fi
-  if [ "$cortex_failed" = 1 ]; then
-    warn "Cortex Code hooks were not installed. Other selected agents were processed; fix the Cortex Code error and retry --cortex."
-    return 1
-  fi
-  if [ "$grok_build_failed" = 1 ]; then
-    warn "Grok CLI hooks were not installed. Other selected agents were processed; fix the Grok CLI error and retry --grok-build."
+  if [ -n "$failed" ]; then
+    warn "Rogue was not installed for:$failed. Other selected agents were processed; fix the errors above and retry."
     return 1
   fi
   ok "Done. ${C_TEAL}Rogue Security${C_RESET} 🟢 (${agents# })"
