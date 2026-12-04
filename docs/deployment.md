@@ -311,12 +311,14 @@ Linux, `%USERPROFILE%\.rogue\bin\rogue-hook.exe` on Windows.
 - **Turning it off.** `ROGUE_NATIVE_BRIDGE=0` in the env file in use keeps every
   hook on its scripts; `ROGUE_NATIVE_BRIDGE_<FAMILY>=0` (for example
   `ROGUE_NATIVE_BRIDGE_CURSOR=0`) does it for one agent.
-- **Organizations without the binary.** The Rogue API serves the binary only to
-  organizations that have it turned on. For every other organization, the hooks
-  stay on their scripts, and the installers print no warning about it. The
-  setting controls only downloads and the binary's updates. If you turn it off
-  later, an installed binary stays at its version and still gets the events. To
-  move those machines back to the scripts, turn the native bridge off as above.
+- **The organization setting.** The Rogue API serves the binary only to
+  organizations that have it turned on. Without it, nothing downloads the
+  binary, so a machine that does not have it stays on its scripts, and the
+  installers print no warning about it. The setting controls only downloads and
+  the binary's updates, not which path handles events. If you turn it off
+  later, a machine that has the binary keeps it at its version and still hands
+  it every event. To move those machines back to the scripts, set
+  `ROGUE_NATIVE_BRIDGE=0` on them as above.
 - **Managed hooks.** Hooks installed with `--managed` never hand events to the
   binary. On a Mac with the Rogue endpoint agent, the agent's managed Claude Code
   hooks hand events to the user's binary when it is installed. The agent starts
