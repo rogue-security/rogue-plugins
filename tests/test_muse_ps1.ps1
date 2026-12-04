@@ -86,6 +86,11 @@ try {
     Check 'relays a native deny' { (Invoke-Hook 'PreToolUse') -eq $deny }
     Stop-Job $job; $job = Start-Mock '{}'
     Check 'relays an allow' { (Invoke-Hook 'UserPromptSubmit') -eq '{}' }
+    $log = [IO.Path]::Combine($H, '.rogue', 'logs', 'muse.log')
+    Check 'logs a deny as a block' { (Get-Content $log | Select-String 'event=PreToolUse .*outcome=block').Count -ge 1 }
+    $ctx = '{"hookSpecificOutput":{"hookEventName":"SubagentStart","additionalContext":"Rogue guidelines"}}'
+    Stop-Job $job; $job = Start-Mock $ctx
+    Check 'relays a context reply and logs it as an allow' { (Invoke-Hook 'SubagentStart') -eq $ctx -and (Get-Content $log)[-1] -match 'event=SubagentStart .*outcome=allow' }
     Stop-Job $job; $job = Start-Mock $deny 500
     Check 'fails open on a server error' { (Invoke-Hook 'PreToolUse') -eq '{}' }
     Stop-Job $job

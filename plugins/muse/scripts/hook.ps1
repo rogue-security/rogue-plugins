@@ -109,7 +109,8 @@ try {
 
     # The API already answers in Muse's native form ({} allows); Muse ignores output it cannot parse.
     if (-not $resp.Trim()) { $resp = '{}' }
-    $outcome = if ($resp.Trim() -eq '{}') { 'allow' } else { 'block' }
+    # Only a decision is a block; a context-only reply (agent instructions on SessionStart) allows.
+    $outcome = if ($resp -match '"decision"\s*:\s*"block"|"continue"\s*:\s*false|"permissionDecision"\s*:\s*"deny"|"behavior"\s*:\s*"deny"') { 'block' } else { 'allow' }
     $raw = Clean $resp
     Log "outcome=$outcome http=$code raw=$($raw.Substring(0, [Math]::Min(400, $raw.Length)))"
     Write-Out $resp.Trim()

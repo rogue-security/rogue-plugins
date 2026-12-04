@@ -26,6 +26,10 @@ headers every plugin sends) and answers in Kiro's native form:
 | allow | exit 0, no output | exit 0, no output | exit 0, no output |
 | block | **exit 2**, reason on stderr, empty stdout | exit 0, `{"decision":"block","reason":…}` on stdout | exit 0, no output — a block on Stop would tell Kiro to keep working |
 
+On `SessionStart` (`agentSpawn` on the 2.x engine), a reply that carries
+`additionalContext`, such as your organization's agent instructions, is printed
+as plain text and Kiro adds it to the model's context.
+
 Any error — no API key, network failure, timeout, non-200, empty body — is
 exit 0 with an empty stdout. `ROGUE_HOOK_TIMEOUT` (seconds, default 8) caps the
 request under the hook file's 10s.
