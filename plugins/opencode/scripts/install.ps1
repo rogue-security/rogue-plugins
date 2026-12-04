@@ -34,7 +34,7 @@ function Get-BinVersion {
     param([string]$Path)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return '' }
     try { $out = & $Path --version 2>$null } catch { return '' }
-    $m = [regex]::Match([string]$out, '^rogue-hook ([0-9][0-9.]*)')
+    $m = [regex]::Match("$out", '^rogue-hook ([0-9][0-9.]*)')
     if ($m.Success) { return $m.Groups[1].Value } else { return '' }
 }
 function Test-Binary {
