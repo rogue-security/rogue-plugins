@@ -65,10 +65,13 @@ function Test-AdminOnly {
 }
 # The config loads the plugin; a commented-out entry doesn't.
 function Test-Registered {
-    param([string]$Path)
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    param([string]$Path, [string]$Text)
+    if (-not $PSBoundParameters.ContainsKey('Text')) {
+        if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+        $Text = [IO.File]::ReadAllText($Path)
+    }
     # Strings are matched first so a "//" inside one survives; comments are dropped.
-    $text = [regex]::Replace([IO.File]::ReadAllText($Path), '"(?:\\.|[^"\\])*"|//[^\n]*|/\*[\s\S]*?\*/', { param($m) if ($m.Value[0] -eq '"') { $m.Value } else { '' } })
+    $text = [regex]::Replace($Text, '"(?:\\.|[^"\\])*"|//[^\n]*|/\*[\s\S]*?\*/', { param($m) if ($m.Value[0] -eq '"') { $m.Value } else { '' } })
     return $text.Contains($Entry)
 }
 # The managed copy counts only while it is complete, administrators own it, and the managed config still loads it.
@@ -190,10 +193,10 @@ New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
 # all written fresh below, so nothing a user planted inside is reused.
 # Checked before the folder is hardened, which can drop permissions the config inherited from it.
 $managedConfig = Get-ManagedConfig
+# Read before it is checked, and only this text is kept, so a file swapped in after the check is never what gets merged.
+$configText = if ($Managed -and (Test-Path -LiteralPath $managedConfig -PathType Leaf)) { [IO.File]::ReadAllText($managedConfig) }
 $configTrusted = $Managed -and (Test-AdminOnly $managedConfig)
 if ($Managed) { Protect-AdminOnly $ConfigDir }
-# Checked again once users can no longer change the folder, so a config replaced in between isn't trusted.
-$configTrusted = $configTrusted -and (Test-AdminOnly $managedConfig)
 if ($Managed -and (Get-ManagedConfig) -ne $managedConfig) { throw "A config file appeared in $ManagedDir during the install. Check $ManagedDir and run the installer again." }
 # One installer at a time, so a concurrent run cannot lose the bridge's env file.
 $Lock = Join-Path $ConfigDir '.rogue-security.lock'
@@ -210,8 +213,8 @@ try {
             $config = $managedConfig
             # A config a user created or may write is removed, not rewritten: an administrators' copy would promote it.
             if ((Test-Path -LiteralPath $config) -and -not $configTrusted) { Remove-Item -LiteralPath $config -Force }
-            elseif ((Test-Path -LiteralPath $config) -and [IO.File]::ReadAllText($config).Contains($Entry)) {
-                $text = Remove-Entry ([IO.File]::ReadAllText($config))
+            elseif ((Test-Path -LiteralPath $config) -and $configText.Contains($Entry)) {
+                $text = Remove-Entry $configText
                 # A config this installer created holds nothing else.
                 if (($text -replace '\s', '') -in '{}', '{"plugin":[]}') { Remove-Item -LiteralPath $config -Force } else { Write-Atomic $config $text }
             }
@@ -284,8 +287,8 @@ try {
         # under an administrators' file.
         if (-not $configTrusted) { Write-Atomic $config "{`n  `"plugin`": [$Entry]`n}`n" }
         else {
-            $text = [IO.File]::ReadAllText($config)
-            if (-not (Test-Registered $config)) {
+            $text = $configText
+            if (-not (Test-Registered -Text $text)) {
                 $text = Add-Entry $text
                 if ($null -eq $text) { throw "$config has no top-level object to add the plugin to. Add $Entry to its `"plugin`" list by hand." }
             }
