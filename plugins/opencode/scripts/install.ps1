@@ -51,15 +51,16 @@ function Test-AdminOwned {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
     return (Get-Acl -LiteralPath $Path).GetOwner([Security.Principal.SecurityIdentifier]).Value -in 'S-1-5-32-544', 'S-1-5-18'
 }
-# Administrators or SYSTEM own it and nobody else may write it.
+# Administrators or SYSTEM own it and nobody else may write it; the administrator running this install counts too.
 function Test-AdminOnly {
     param([string]$Path)
     if (-not (Test-AdminOwned $Path)) { return $false }
+    $trusted = 'S-1-5-18', 'S-1-5-32-544', [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $write = [Security.AccessControl.FileSystemRights]'WriteData, AppendData, WriteAttributes, WriteExtendedAttributes, Delete, ChangePermissions, TakeOwnership'
     return -not @((Get-Acl -LiteralPath $Path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object {
         $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band $write) -and
         -not ($_.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
-        $_.IdentityReference.Value -notin 'S-1-5-18', 'S-1-5-32-544'
+        $_.IdentityReference.Value -notin $trusted
     }).Count
 }
 # The config loads the plugin; a commented-out entry doesn't.
