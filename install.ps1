@@ -53,6 +53,8 @@
     Install only for Muse Code.
 .PARAMETER GrokBuild
     Install only for the Grok CLI (Grok Build TUI, grok).
+.PARAMETER Pi
+    Install only for Pi (pi.dev).
 #>
 [CmdletBinding()]
 param(
@@ -71,7 +73,8 @@ param(
     [switch]$Kiro,
     [switch]$Muse,
     [switch]$Cortex,
-    [switch]$GrokBuild
+    [switch]$GrokBuild,
+    [switch]$Pi
 )
 
 $ErrorActionPreference = 'Stop'
@@ -478,6 +481,7 @@ function Register-ApiKey {
         elseif ($hasMuse)    { $scFamily = 'muse';    $scAgent = 'muse_code' }
         elseif ($hasCortex)  { $scFamily = 'cortex'; $scAgent = if (Test-CortexCliInstalled) { 'cortex_code_cli' } else { 'cortex_code_desktop' } }
         elseif ($hasGrokBuild) { $scFamily = 'grok_build'; $scAgent = 'grok_build_cli' }
+        elseif ($hasPi)      { $scFamily = 'pi';      $scAgent = 'pi_coding_agent' }
         $body = @{ agent_family = $scFamily; agent = $scAgent; host = $hostName; actor_email = $ActorEmail } | ConvertTo-Json -Compress
         $bytes = [System.Text.Encoding]::UTF8.GetBytes($body)
         $resp = Invoke-WebRequest -Uri "$($Url.TrimEnd('/'))/api/v1/hooks/status" -Method Post `
@@ -630,6 +634,14 @@ function Test-CortexCliInstalled {
     return $false
 }
 
+# Pi keeps its settings in PI_CODING_AGENT_DIR (default %USERPROFILE%\.pi\agent) from its first run.
+function Test-PiInstalled {
+    $userHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
+    $piDir = if ($env:PI_CODING_AGENT_DIR) { $env:PI_CODING_AGENT_DIR } else { Join-Path $userHome '.pi\agent' }
+    # The same ~ expansion as plugins/pi/scripts/install.ps1.
+    if ($piDir -eq '~') { $piDir = $userHome } elseif ($piDir -match '^~[\\/]') { $piDir = Join-Path $userHome $piDir.Substring(2) }
+    return [bool]((Test-Path -LiteralPath $piDir -PathType Container) -or (Get-Command pi -ErrorAction SilentlyContinue))
+}
 # Other tools ship a `grok`, so one on PATH counts only in a .grok folder or WinGet's xAI.GrokBuild package.
 function Test-GrokBuildInstalled {
     $grokDir = if ($env:GROK_HOME) { $env:GROK_HOME } else { Join-Path $env:USERPROFILE '.grok' }
@@ -671,7 +683,7 @@ Write-Host "Rogue Security (Windows)" -ForegroundColor Cyan
 # agent still needs its binary; Cursor is a plain file copy, so it installs regardless.
 # Antigravity has no `antigravity` binary on PATH — detect the `agy` CLI or its data
 # dirs under %USERPROFILE%\.gemini (IDE and/or manual-CLI installs).
-$explicit = $Claude -or $Codex -or $Cursor -or $Gemini -or $Copilot -or $Antigravity -or $Kiro -or $Muse -or $Cortex -or $GrokBuild
+$explicit = $Claude -or $Codex -or $Cursor -or $Gemini -or $Copilot -or $Antigravity -or $Kiro -or $Muse -or $Cortex -or $GrokBuild -or $Pi
 if ($explicit) {
     $hasClaude      = [bool]$Claude
     $hasCodex       = [bool]$Codex
@@ -683,6 +695,8 @@ if ($explicit) {
     $hasMuse        = [bool]$Muse
     $hasCortex      = [bool]$Cortex
     $hasGrokBuild   = [bool]$GrokBuild
+    $hasPi          = [bool]$Pi
+    if ($hasPi -and -not (Test-PiInstalled)) { Die "-Pi requested but no Pi install was detected (looked for: PI_CODING_AGENT_DIR or %USERPROFILE%\.pi\agent, pi on PATH). Install Pi (https://pi.dev) first." }
     if ($hasGrokBuild -and -not (Test-GrokBuildInstalled)) { Die "-GrokBuild requested but no Grok CLI install was detected (looked for: GROK_HOME or %USERPROFILE%\.grok, grok on PATH). Install the Grok CLI first." }
     if ($hasCortex -and -not (Test-CortexInstalled)) { Die "-Cortex requested but no Cortex Code install was detected. Start Cortex Code once, then retry." }
     if ($hasClaude -and -not (Get-Command claude -ErrorAction SilentlyContinue)) {
@@ -717,8 +731,9 @@ if ($explicit) {
     $hasMuse        = [bool](Get-Command muse -ErrorAction SilentlyContinue)
     $hasCortex      = Test-CortexInstalled
     $hasGrokBuild   = Test-GrokBuildInstalled
-    if (-not ($hasClaude -or $hasCodex -or $hasCursor -or $hasGemini -or $hasCopilot -or $hasAntigravity -or $hasKiro -or $hasMuse -or $hasCortex -or $hasGrokBuild)) {
-        Die "No supported coding agent found (looked for: claude, codex, cursor, gemini, copilot, antigravity, kiro, muse, cortex, grok). Install Claude Code (https://claude.com/code), OpenAI Codex, Cursor (https://cursor.com), Gemini CLI (https://geminicli.com), GitHub Copilot CLI (https://github.com/github/copilot-cli), Google Antigravity, Kiro (https://kiro.dev), or Muse Code first."
+    $hasPi          = Test-PiInstalled
+    if (-not ($hasClaude -or $hasCodex -or $hasCursor -or $hasGemini -or $hasCopilot -or $hasAntigravity -or $hasKiro -or $hasMuse -or $hasCortex -or $hasGrokBuild -or $hasPi)) {
+        Die "No supported coding agent found (looked for: claude, codex, cursor, gemini, copilot, antigravity, kiro, muse, cortex, grok, pi). Install Claude Code (https://claude.com/code), OpenAI Codex, Cursor (https://cursor.com), Gemini CLI (https://geminicli.com), GitHub Copilot CLI (https://github.com/github/copilot-cli), Google Antigravity, Kiro (https://kiro.dev), or Muse Code first."
     }
 }
 # Claude shells out to git to clone the marketplace; git is required only for it.
@@ -1045,6 +1060,44 @@ if ($hasGrokBuild) {
     } catch {
         if ($GrokBuild) { throw }
         Warn2 "Grok CLI hooks not installed ($($_.Exception.Message)). If the asset isn't published yet, re-run the installer once it is."
+    } finally {
+        Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+    }
+}
+
+# Pi loads Rogue's extension from its agent dir; its installer also installs the native bridge.
+if ($hasPi) {
+    Write-Host ""
+    Write-Host "Rogue Security - Pi" -ForegroundColor Cyan
+    $asset = 'rogue-plugin-pi.tar.gz'
+    if ($env:ROGUE_PLUGIN_VERSION) {
+        $url = "https://github.com/$PluginRepo/releases/download/$($env:ROGUE_PLUGIN_VERSION)/$asset"
+    } else {
+        $url = "https://github.com/$PluginRepo/releases/latest/download/$asset"
+    }
+    $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("rogue-pi-" + [System.IO.Path]::GetRandomFileName())
+    New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+    try {
+        Log "Downloading plugin $asset"
+        $tarball = Join-Path $tmp 'p.tar.gz'
+        Invoke-WebRequest -Uri $url -OutFile $tarball -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
+        & tar -xzf $tarball -C $tmp
+        if ($LASTEXITCODE -ne 0) { throw "Could not extract the Pi plugin tarball (is 'tar' available?)." }
+        $piInstaller = [System.IO.Path]::Combine($tmp, 'rogue-plugin-pi', 'scripts', 'install.ps1')
+        # Passed to the child only: `irm | iex` runs in the caller's session.
+        $savedKey = $env:ROGUE_API_KEY; $savedBase = $env:ROGUE_BASE_URL
+        try {
+            if ($ApiKey) { $env:ROGUE_API_KEY = $ApiKey }
+            if ($BaseUrl) { $env:ROGUE_BASE_URL = $BaseUrl }
+            & powershell -NoProfile -ExecutionPolicy Bypass -File $piInstaller
+        } finally {
+            $env:ROGUE_API_KEY = $savedKey; $env:ROGUE_BASE_URL = $savedBase
+        }
+        if ($LASTEXITCODE -ne 0) { throw 'the Pi installer failed' }
+        Ok 'Pi protected'
+    } catch {
+        if ($Pi) { throw }
+        Warn2 "Pi not protected ($($_.Exception.Message)). Re-run with -Pi once fixed."
     } finally {
         Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
     }

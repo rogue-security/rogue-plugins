@@ -36,6 +36,7 @@
 #   --cortex               install only for Snowflake Cortex Code (CLI and Desktop)
 #   --kiro                 install only for Kiro (IDE, CLI on both engines, Crew)
 #   --grok-build           install only for the Grok CLI (Grok Build TUI, `grok`)
+#   --pi                   install only for Pi (pi.dev)
 #                          (no agent flag = auto-detect and install for every agent found)
 #   --api-key=KEY          same as ROGUE_API_KEY
 #   --actor-email=EMAIL    same as ROGUE_ACTOR_EMAIL
@@ -639,6 +640,7 @@ status_agent_ctx() { # sets SC_FAMILY / SC_AGENT from $agents
              cortex_cli_installed && SC_AGENT="cortex_code_cli" ;;
     kiro)    SC_FAMILY="kiro";    SC_AGENT="kiro_cli" ;;
     grok_build) SC_FAMILY="grok_build"; SC_AGENT="grok_build_cli" ;;
+    pi)      SC_FAMILY="pi";      SC_AGENT="pi_coding_agent" ;;
     *)       SC_FAMILY="claude";  SC_AGENT="claude_code" ;;
   esac
 }
@@ -1093,6 +1095,26 @@ install_grok_build() {
   [ "$rc" = 0 ] || { warn "Grok CLI hook installation failed."; return 1; }
 }
 
+# install_pi: the Pi extension and its native bridge install themselves from the release asset.
+install_pi() {
+  local tmp asset url
+  tmp="$(mktemp -d)" || return 1
+  asset="rogue-plugin-pi.tar.gz"
+  if [ -n "${ROGUE_PLUGIN_VERSION:-}" ]; then
+    url="https://github.com/${ROGUE_PLUGIN_REPO}/releases/download/${ROGUE_PLUGIN_VERSION}/${asset}"
+  else
+    url="https://github.com/${ROGUE_PLUGIN_REPO}/releases/latest/download/${asset}"
+  fi
+  if ! curl -fsSL --max-time 60 -o "$tmp/plugin.tar.gz" "$url"; then
+    rm -rf "$tmp"; warn "Pi plugin download failed. Pi is not protected."; return 1
+  fi
+  tar -xzf "$tmp/plugin.tar.gz" -C "$tmp" && ROGUE_API_KEY="${ROGUE_API_KEY:-}" ROGUE_BASE_URL="${ROGUE_BASE_URL:-}" \
+    bash "$tmp/rogue-plugin-pi/scripts/install.sh"
+  local rc=$?
+  rm -rf "$tmp"
+  [ "$rc" = 0 ] || { warn "Pi installation failed."; return 1; }
+}
+
 
 # ── CLI flags ─────────────────────────────────────────────────────────────────
 # Accepts `--flag=value` and `--flag value`. Sets the same globals the env knobs
@@ -1203,6 +1225,7 @@ parse_args() {
       --cortex)          WANT="$WANT cortex" ;;
       --kiro)            WANT="$WANT kiro" ;;
       --grok-build)      WANT="$WANT grok_build" ;;
+      --pi)              WANT="$WANT pi" ;;
       --non-interactive) NON_INTERACTIVE=1 ;;
       --no-statusline)   ROGUE_NO_STATUSLINE=1 ;;
       --managed)         MANAGED=1 ;;
@@ -1242,6 +1265,12 @@ grok_build_detected() {
   case "$target" in */.grok/*) return 0 ;; esac
   return 1
 }
+# Pi keeps its settings in $PI_CODING_AGENT_DIR (default ~/.pi/agent) from its first run.
+pi_detected() {
+  local d="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
+  case "$d" in "~") d="$HOME" ;; "~/"*) d="$HOME/${d#\~/}" ;; esac
+  [ -d "$d" ] || have_cmd pi
+}
 cortex_detected() { [ -d "/Applications/Cortex Code.app" ] || [ -d "${CORTEX_HOME:-${SNOWFLAKE_HOME:-$HOME/.snowflake}/cortex}" ] || cortex_cli_installed; }
 
 # ── Dispatch: detect installed agents, install for each ───────────────────────
@@ -1270,6 +1299,7 @@ main() {
           { have_cmd agy || [ -d "$HOME/.gemini/antigravity" ] || [ -d "$HOME/.gemini/antigravity-ide" ] || [ -d "$HOME/.gemini/antigravity-cli" ]; } \
             || die "--antigravity requested but no Antigravity install was detected (looked for: agy CLI, ~/.gemini/antigravity*). Install Google Antigravity first." ;;
         muse) have_cmd muse || die "Muse Code is not on PATH." ;;
+        pi) pi_detected || die "--pi requested but no Pi install was detected (looked for: \$PI_CODING_AGENT_DIR or ~/.pi/agent, pi on PATH). Install Pi (https://pi.dev) first." ;;
         grok_build) grok_build_detected || die "--grok-build requested but no Grok CLI install was detected (looked for: \$GROK_HOME or ~/.grok, grok on PATH). Install the Grok CLI first." ;;
         cortex) cortex_detected || die "--cortex requested but no Cortex Code install was detected (looked for: Cortex Code.app, ~/.snowflake/cortex). Start Cortex Code once, then retry." ;;
         kiro)
@@ -1292,13 +1322,14 @@ main() {
     have_cmd muse && agents="$agents muse"
     cortex_detected && agents="$agents cortex"
     grok_build_detected && agents="$agents grok_build"
-    [ -n "$agents" ] || die "No supported coding agent found (looked for: claude, codex, cursor, gemini, copilot, antigravity, kiro, muse, cortex code, grok cli). Install Claude Code (https://claude.com/code), OpenAI Codex, Cursor (https://cursor.com), Gemini CLI (https://geminicli.com), GitHub Copilot CLI (https://github.com/github/copilot-cli), Google Antigravity, or Kiro (https://kiro.dev) first."
+    pi_detected && agents="$agents pi"
+    [ -n "$agents" ] || die "No supported coding agent found (looked for: claude, codex, cursor, gemini, copilot, antigravity, kiro, muse, cortex code, grok cli, pi). Install Claude Code (https://claude.com/code), OpenAI Codex, Cursor (https://cursor.com), Gemini CLI (https://geminicli.com), GitHub Copilot CLI (https://github.com/github/copilot-cli), Google Antigravity, or Kiro (https://kiro.dev) first."
   fi
 
   # Credentials once — every plugin reads the machine env file, else the shared ~/.rogue-env.
   configure_credentials
 
-  local muse_failed=0 cortex_failed=0 grok_build_failed=0
+  local muse_failed=0 cortex_failed=0 grok_build_failed=0 pi_failed=0
   for a in $agents; do
     case "$a" in
       claude)      install_claude ;;
@@ -1312,6 +1343,7 @@ main() {
       # Auto-detected, a failed Cortex install only warns; an explicit --cortex fails the run.
       cortex)      install_cortex || { [ -n "$WANT" ] && cortex_failed=1; } ;;
       grok_build)  install_grok_build || { [ -n "$WANT" ] && grok_build_failed=1; } ;;
+      pi)          install_pi || { [ -n "$WANT" ] && pi_failed=1; } ;;
     esac
   done
 
@@ -1326,6 +1358,10 @@ main() {
   fi
   if [ "$grok_build_failed" = 1 ]; then
     warn "Grok CLI hooks were not installed. Other selected agents were processed; fix the Grok CLI error and retry --grok-build."
+    return 1
+  fi
+  if [ "$pi_failed" = 1 ]; then
+    warn "Pi was not protected. Other selected agents were processed; fix the Pi error and retry --pi."
     return 1
   fi
   ok "Done. ${C_TEAL}Rogue Security${C_RESET} 🟢 (${agents# })"
