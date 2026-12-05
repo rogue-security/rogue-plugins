@@ -159,6 +159,18 @@ test("a ! command user_bash denied stays hidden when the prompt check allows it,
   assert.doesNotMatch(JSON.stringify(out.messages), /AKIA123/);
 });
 
+test("a denied ! command stays out of a compaction summary, after resume too", async () => {
+  const { handlers, ctx } = load({ PreToolUse: DENY });
+  const run = await handlers.user_bash({ command: "echo AKIA123" }, ctx);
+  const stored = { role: "bashExecution", command: "echo AKIA123", ...run.result, timestamp: 1 };
+  ctx.sessionManager = { getBranch: () => [{ type: "message", message: stored }] };
+  await handlers.session_start({ reason: "resume" }, ctx);
+  const preparation = { messagesToSummarize: [stored, { role: "user", content: "fine" }], turnPrefixMessages: [stored] };
+  assert.equal(await handlers.session_before_compact({ reason: "manual", preparation }, ctx), undefined);
+  assert.doesNotMatch(JSON.stringify(preparation), /AKIA123/);
+  assert.equal(preparation.messagesToSummarize[1].content, "fine");
+});
+
 test("a ! execution is judged as the exact text Pi sends the model", async () => {
   const { handlers, sent, ctx } = load();
   await handlers.context({ messages: [{ role: "bashExecution", command: "make", output: "log", exitCode: 2, cancelled: false, truncated: true, fullOutputPath: "/tmp/full.log", timestamp: 1 }] }, ctx);

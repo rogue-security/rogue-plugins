@@ -203,9 +203,7 @@ export default function rogueSecurity(pi, deps = {}) {
         if (!source) continue;
         const key = messageKey(m);
         if (session.settled.has(key) || session.blocked.has(key)) continue;
-        // A ! command user_bash denied carries Rogue's notice as its output; its command stays hidden even if the
-        // text alone would pass. Hiding a look-alike only hides the sender's own command.
-        if (source === "bash" && String(m.output ?? "").startsWith(`[${BLOCKED}`)) {
+        if (deniedBash(m)) {
           session.blocked.set(key, "the command was blocked");
           continue;
         }
@@ -230,8 +228,7 @@ export default function rogueSecurity(pi, deps = {}) {
         const reason = session.blocked.get(key) ?? (cancelled && !session.settled.has(key) ? "the check was cancelled" : null);
         if (!reason) return m;
         changed = true;
-        // Pi sends a ! execution to the model as a user message, command and output included.
-        return m.role === "bashExecution" ? { role: "user", content: notice(reason), timestamp: m.timestamp } : { ...m, content: notice(reason) };
+        return redacted(m, reason);
       });
       return changed ? { messages: out } : undefined;
     } catch {
@@ -406,6 +403,14 @@ export default function rogueSecurity(pi, deps = {}) {
 
   pi.on("session_before_compact", async (event, ctx) => {
     try {
+      // Pi's summarizer reads these same arrays after the hook: what Rogue keeps from the model stays out of the summary.
+      for (const list of [event.preparation?.messagesToSummarize, event.preparation?.turnPrefixMessages]) {
+        if (!Array.isArray(list)) continue;
+        list.forEach((m, i) => {
+          const reason = gatedSource(m) && (deniedBash(m) ? "the command was blocked" : session.blocked.get(messageKey(m)));
+          if (reason) list[i] = redacted(m, reason);
+        });
+      }
       const answer = await send(ctx, "PreCompact", { trigger: event.reason }, BLOCKING_MS);
       if (killed(ctx, answer)) return { cancel: true };
     } catch {
@@ -464,6 +469,17 @@ function keyOf(text, images) {
 // The role is part of the key, so a judged prompt never vouches for a custom message with the same text.
 function messageKey(m) {
   return keyOf(`${m?.role}\0${contextText(m)}`, Array.isArray(m?.content) ? m.content.filter((b) => b?.type === "image") : []);
+}
+
+// A ! command user_bash denied carries Rogue's notice as its output; its command stays hidden even if the text
+// alone would pass. Hiding a look-alike only hides the sender's own command.
+function deniedBash(m) {
+  return m?.role === "bashExecution" && String(m.output ?? "").startsWith(`[${BLOCKED}`);
+}
+
+// Pi sends a ! execution to the model as a user message, command and output included.
+function redacted(m, reason) {
+  return m.role === "bashExecution" ? { role: "user", content: notice(reason), timestamp: m.timestamp } : { ...m, content: notice(reason) };
 }
 
 // What the context gate judges before a request: prompts, custom messages, and ! executions Pi sends
