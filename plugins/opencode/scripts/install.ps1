@@ -193,9 +193,14 @@ New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
 # all written fresh below, so nothing a user planted inside is reused.
 # Checked before the folder is hardened, which can drop permissions the config inherited from it.
 $managedConfig = Get-ManagedConfig
-# Read before it is checked, and only this text is kept, so a file swapped in after the check is never what gets merged.
-$configText = if ($Managed -and (Test-Path -LiteralPath $managedConfig -PathType Leaf)) { [IO.File]::ReadAllText($managedConfig) }
-$configTrusted = $Managed -and (Test-AdminOnly $managedConfig)
+$configText = $null
+$configTrusted = $false
+if ($Managed -and (Test-Path -LiteralPath $managedConfig -PathType Leaf)) {
+    # Held open without write or delete sharing while it is read and checked, so the file checked is the file read;
+    # only this text is merged later, so a file swapped in afterwards is never what gets kept.
+    $fs = [IO.File]::Open($managedConfig, 'Open', 'Read', 'Read')
+    try { $configText = (New-Object IO.StreamReader($fs)).ReadToEnd(); $configTrusted = Test-AdminOnly $managedConfig } finally { $fs.Dispose() }
+}
 if ($Managed) { Protect-AdminOnly $ConfigDir }
 if ($Managed -and (Get-ManagedConfig) -ne $managedConfig) { throw "A config file appeared in $ManagedDir during the install. Check $ManagedDir and run the installer again." }
 # One installer at a time, so a concurrent run cannot lose the bridge's env file.
