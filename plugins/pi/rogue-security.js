@@ -142,7 +142,7 @@ export default function rogueSecurity(pi, deps = {}) {
       const reason = await judge(ctx, text, event.source, images.length);
       if (reason === CANCELLED) return { action: "continue" };
       if (reason) return { action: "handled" };
-      session.passed.push(keyOf(text, images));
+      session.passed.push(keyOf(`user\0${text}`, images));
     } catch {
       // fail open
     }
@@ -199,11 +199,11 @@ export default function rogueSecurity(pi, deps = {}) {
       const messages = Array.isArray(event.messages) ? event.messages : [];
       let cancelled = false;
       for (const m of messages) {
-        if (m?.role !== "user" && m?.role !== "custom") continue;
-        const text = messageText(m);
+        const source = gatedSource(m);
+        if (!source) continue;
         const key = messageKey(m);
         if (session.settled.has(key) || session.blocked.has(key)) continue;
-        const reason = await judge(ctx, text, m.role === "custom" ? "custom" : "expanded", imageCount(m));
+        const reason = await judge(ctx, contextText(m), source, imageCount(m));
         // A cancelled check ends the checks; what is still unjudged is judged again before the next request.
         if (reason === CANCELLED) {
           cancelled = true;
@@ -219,12 +219,13 @@ export default function rogueSecurity(pi, deps = {}) {
       if (session.blocked.size === 0 && !cancelled) return undefined;
       let changed = false;
       const out = messages.map((m) => {
-        if (m?.role !== "user" && m?.role !== "custom") return m;
+        if (!gatedSource(m)) return m;
         const key = messageKey(m);
         const reason = session.blocked.get(key) ?? (cancelled && !session.settled.has(key) ? "the check was cancelled" : null);
         if (!reason) return m;
         changed = true;
-        return { ...m, content: notice(reason) };
+        // Pi sends a ! execution to the model as a user message, command and output included.
+        return m.role === "bashExecution" ? { role: "user", content: notice(reason), timestamp: m.timestamp } : { ...m, content: notice(reason) };
       });
       return changed ? { messages: out } : undefined;
     } catch {
@@ -454,8 +455,24 @@ function keyOf(text, images) {
   return h.digest("hex");
 }
 
+// The role is part of the key, so a judged prompt never vouches for a custom message with the same text.
 function messageKey(m) {
-  return keyOf(messageText(m), Array.isArray(m?.content) ? m.content.filter((b) => b?.type === "image") : []);
+  return keyOf(`${m?.role}\0${contextText(m)}`, Array.isArray(m?.content) ? m.content.filter((b) => b?.type === "image") : []);
+}
+
+// What the context gate judges before a request: prompts, custom messages, and ! executions Pi sends
+// to the model (a !! one stays out of context).
+function gatedSource(m) {
+  if (m?.role === "user") return "expanded";
+  if (m?.role === "custom") return "custom";
+  if (m?.role === "bashExecution" && !m.excludeFromContext) return "bash";
+  return null;
+}
+
+// Pi's bashExecutionToText, the part a check needs: the command and its output.
+function contextText(m) {
+  if (m?.role !== "bashExecution") return messageText(m);
+  return `Ran \`${m.command ?? ""}\`\n${m.output ? `\`\`\`\n${m.output}\n\`\`\`` : "(no output)"}`;
 }
 
 export function messageText(m) {
