@@ -462,11 +462,12 @@ describe("per-user copy beside a managed one", () => {
         '{ "plugin": [] /* "./rogue-security/plugin" */ }',
         '{ "plugin": ["corp"], "instructions": ["./rogue-security/plugin"] }',
         '{ "plugin": ["./rogue-security/plugin"',
+        '{ "plugin": ["./rogue-security/plugin"], "share": tr/* x */ue }',
       ]) {
         writeFileSync(path.join(MANAGED_DIR, "opencode.jsonc"), config)
         assert.ok(await active(), `not registered: ${config}`)
       }
-      writeFileSync(path.join(MANAGED_DIR, "opencode.jsonc"), '{\n  // admin\n  "plugin": [\n    "./rogue-security/plugin",\n  ],\n}')
+      writeFileSync(path.join(MANAGED_DIR, "opencode.jsonc"), '{\n  // admin\n  "plugin": [\n    "./rogue-security/plugin", /* corp */\n  ],\n}')
       assert.deepEqual(await mod.server(v1Input().input), {})
       const { ctx, hooks } = v2Context()
       await mod.setup(ctx)
