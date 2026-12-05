@@ -189,8 +189,11 @@ New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
 # Users can create folders in ProgramData; one made before this install must not stay theirs. Rogue's own files are
 # all written fresh below, so nothing a user planted inside is reused.
 # Checked before the folder is hardened, which can drop permissions the config inherited from it.
-$configTrusted = $Managed -and (Test-AdminOnly (Get-ManagedConfig))
+$managedConfig = Get-ManagedConfig
+$configTrusted = $Managed -and (Test-AdminOnly $managedConfig)
 if ($Managed) { Protect-AdminOnly $ConfigDir }
+# Checked again once users can no longer change the folder, so a config switched or replaced in between isn't trusted.
+$configTrusted = $configTrusted -and ((Get-ManagedConfig) -eq $managedConfig) -and (Test-AdminOnly $managedConfig)
 # One installer at a time, so a concurrent run cannot lose the bridge's env file.
 $Lock = Join-Path $ConfigDir '.rogue-security.lock'
 # A lock left by a killed run is taken over after 10 minutes, so Fleet retries and updates are not stuck behind it.
@@ -273,7 +276,7 @@ try {
     Move-Item -LiteralPath $New -Destination $Root
 
     if ($Managed) {
-        $config = Get-ManagedConfig
+        $config = $managedConfig
         # A config a user created or may write is replaced, not merged: its other plugins would run for every user
         # under an administrators' file.
         if (-not $configTrusted) { Write-Atomic $config "{`n  `"plugin`": [$Entry]`n}`n" }
