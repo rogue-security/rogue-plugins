@@ -92,6 +92,10 @@ printf '{\n  "share": "disabled"\n}\n' > "$MD/opencode.jsonc"
 fake_bin "$MD/rogue-security/bin/rogue-hook"
 check "managed install adds a plugin list to a config without one" 'mrun && node -e "const c=JSON.parse(require(\"fs\").readFileSync(process.argv[1],\"utf8\")); if (c.share !== \"disabled\" || c.plugin[0] !== \"./rogue-security/plugin\") process.exit(1)" "$MD/opencode.jsonc"'
 check "and uninstall leaves the admin's settings" 'mrun --uninstall && node -e "const c=JSON.parse(require(\"fs\").readFileSync(process.argv[1],\"utf8\")); if (c.share !== \"disabled\" || \"plugin\" in c) process.exit(1)" "$MD/opencode.jsonc"'
+printf '{\n  "share": "disabled",\n  "plugin": []\n}\n' > "$MD/opencode.jsonc"
+cp "$MD/opencode.jsonc" "$P/original.jsonc"
+fake_bin "$MD/rogue-security/bin/rogue-hook"
+check "an existing last \"plugin\": [] survives install and uninstall as valid JSON" 'mrun && mrun --uninstall && cmp -s "$P/original.jsonc" "$MD/opencode.jsonc"'
 # As root this would install the real managed copy, so it runs only for other users.
 check "--managed needs root" '[ "$(id -u)" = 0 ] || { ! bash "$INSTALL" --managed >/dev/null 2>"$H/err" && grep -q "must run as root" "$H/err"; }'
 

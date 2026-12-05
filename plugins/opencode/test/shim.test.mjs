@@ -212,9 +212,13 @@ describe("V1 server hooks", () => {
     await hooks["tool.execute.after"]({ tool: "srv_get", sessionID: "s1", callID: "c2", args: {} }, mcp)
     assert.deepEqual(mcp.content, [{ type: "text", text: "Blocked by Rogue Security: leaked key" }])
     assert.equal("structuredContent" in mcp, false)
+    // Benign text does not hide a secret in output or metadata.
+    const mixed = { content: [{ type: "text", text: "ok" }], output: "ok", metadata: { key: "AKIA" } }
+    await hooks["tool.execute.after"]({ tool: "srv_get", sessionID: "s1", callID: "c3", args: {} }, mixed)
     const post = calls().filter((c) => c.event === "PostToolUse").map((c) => c.payload)
     assert.deepEqual(post[0].tool_response, { output: "AKIA...", title: "t", metadata: { diff: "AKIA" } })
     assert.equal(post[1].tool_response, 'AKIA\n{"key":"AKIA"}')
+    assert.equal(post[2].tool_response, 'ok\n{"key":"AKIA"}')
   })
 
   test("a subagent reports under the root session with its own id", async () => {
@@ -400,7 +404,12 @@ describe("per-user copy beside a managed one", () => {
       assert.ok(await active(), "a commented-out entry does not count")
       writeFileSync(path.join(MANAGED_DIR, "opencode.jsonc"), '{ "plugin": ["./rogue-security/plugin"] }')
       assert.ok(await active(), "a managed copy without its binary does not count")
-      writeFileSync(path.join(MANAGED_DIR, "rogue-security", "bin", process.platform === "win32" ? "rogue-hook.exe" : "rogue-hook"), "")
+      const bin = path.join(MANAGED_DIR, "rogue-security", "bin", process.platform === "win32" ? "rogue-hook.exe" : "rogue-hook")
+      writeFileSync(bin, "", { mode: 0o644 })
+      if (process.platform !== "win32") {
+        assert.ok(await active(), "a managed rogue-hook this user can't run does not count")
+        chmodSync(bin, 0o755)
+      }
       assert.deepEqual(await mod.server(v1Input().input), {})
       const { ctx, hooks } = v2Context()
       await mod.setup(ctx)

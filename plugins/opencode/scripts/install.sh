@@ -99,11 +99,11 @@ add_entry() {
   }' "$1"
 }
 
-# Removes ENTRY, and the "plugin" key when this installer added it alone.
+# Removes ENTRY, and the "plugin" line add_entry put before other keys. A list that was there keeps its "[]".
 remove_entry() {
   awk -v entry="$ENTRY" 'BEGIN { RS = "\001" } { t = t $0 } END {
     e = entry; gsub(/[.\/]/, "\\\\&", e)
-    gsub("\n  \"plugin\": \\[" e "\\],?", "", t)
+    gsub("\n  \"plugin\": \\[" e "\\],", "", t)
     gsub(e "[ \t\r\n]*,[ \t]*", "", t)
     gsub(",[ \t\r\n]*" e, "", t)
     gsub(e, "", t)
@@ -174,7 +174,7 @@ if [ "$MODE" = --uninstall ]; then
     if [ -f "$CONFIG" ] && grep -qF "$ENTRY" "$CONFIG"; then
       { remove_entry "$CONFIG" > "$TMP" && chmod 644 "$TMP" && mv -f "$TMP" "$CONFIG"; } || die "Cannot update $CONFIG"
       # A config this installer created holds nothing else.
-      [ "$(tr -d ' \t\r\n' < "$CONFIG")" != '{}' ] || rm -f "$CONFIG"
+      case "$(tr -d ' \t\r\n' < "$CONFIG")" in '{}' | '{"plugin":[]}') rm -f "$CONFIG" ;; esac
     fi
   else
     rm -f "$PLUGIN_FILE" || die "Cannot remove $PLUGIN_FILE"

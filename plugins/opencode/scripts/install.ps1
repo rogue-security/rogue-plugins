@@ -114,14 +114,24 @@ function Add-Entry {
     $tail = if ($Text.Substring($open + 1) -match '^\s*\}') { "`n" } else { ',' }
     return $Text.Insert($open + 1, "`n  `"plugin`": [$Entry]$tail")
 }
-# Removes the entry, and the "plugin" key when this installer added it alone.
+# Removes the entry, and the "plugin" line Add-Entry put before other keys. A list that was there keeps its "[]".
 function Remove-Entry {
     param([string]$Text)
     $e = [regex]::Escape($Entry)
-    $Text = [regex]::Replace($Text, "\r?\n  `"plugin`": \[$e\],?", '')
+    $Text = [regex]::Replace($Text, "\r?\n  `"plugin`": \[$e\],", '')
     $Text = [regex]::Replace($Text, "$e\s*,[ \t]*", '')
     $Text = [regex]::Replace($Text, ",\s*$e", '')
     return $Text.Replace($Entry, '')
+}
+# Deletes a file or folder without following a link inside it, as Windows PowerShell 5.1's Remove-Item -Recurse
+# would: a user can plant a junction under ProgramData.
+function Remove-Tree {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    $item = Get-Item -LiteralPath $Path -Force
+    if (-not $item.PSIsContainer) { Remove-Item -LiteralPath $Path -Force }
+    elseif ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete($Path) }
+    else { [IO.Directory]::Delete($Path, $true) }
 }
 # Writes beside the target, then renames, so OpenCode never reads a half-written file.
 function Write-Atomic {
@@ -166,7 +176,7 @@ if ($Managed) { Protect-AdminOnly $ConfigDir }
 # One installer at a time, so a concurrent run cannot lose the bridge's env file.
 $Lock = Join-Path $ConfigDir '.rogue-security.lock'
 # A lock left by a killed run is taken over after 10 minutes, so Fleet retries and updates are not stuck behind it.
-if ((Test-Path -LiteralPath $Lock) -and (Get-Item -LiteralPath $Lock -Force).CreationTime -lt (Get-Date).AddMinutes(-10)) { Remove-Item -LiteralPath $Lock -Recurse -Force }
+if ((Test-Path -LiteralPath $Lock) -and (Get-Item -LiteralPath $Lock -Force).CreationTime -lt (Get-Date).AddMinutes(-10)) { Remove-Tree $Lock }
 New-Item -ItemType Directory -Path $Lock -ErrorAction Stop | Out-Null
 $New = Join-Path $ConfigDir ".rogue-security.new-$PID"
 $Old = "$New.old"
@@ -178,10 +188,10 @@ try {
             if ((Test-Path -LiteralPath $config) -and [IO.File]::ReadAllText($config).Contains($Entry)) {
                 $text = Remove-Entry ([IO.File]::ReadAllText($config))
                 # A config this installer created holds nothing else.
-                if (($text -replace '\s', '') -eq '{}') { Remove-Item -LiteralPath $config -Force } else { Write-Atomic $config $text }
+                if (($text -replace '\s', '') -in '{}', '{"plugin":[]}') { Remove-Item -LiteralPath $config -Force } else { Write-Atomic $config $text }
             }
         } elseif (Test-Path -LiteralPath $UserPlugin) { Remove-Item -LiteralPath $UserPlugin -Force }
-        if (Test-Path -LiteralPath $Root) { Remove-Item -LiteralPath $Root -Recurse -Force }
+        Remove-Tree $Root
         Write-Output "Removed Rogue OpenCode protection from $ConfigDir; shared credentials and the rogue-hook binary preserved."
         return
     }
@@ -201,8 +211,8 @@ try {
     $env:ROGUE_NATIVE_BRIDGE_OUTCOME = $Outcome
     if ($Managed) {
         New-Item -ItemType Directory -Force -Path (Join-Path $New 'plugin'), (Join-Path $New 'bin') | Out-Null
-        $code = [IO.File]::ReadAllText((Join-Path $Source 'rogue-security.js')) -replace '(?m)^const ID = "rogue-security"$', 'const ID = "rogue.managed"'
-        if ($code -notmatch '(?m)^const ID = "rogue.managed"$') { throw 'Cannot mark the plugin as the managed copy' }
+        $code = [IO.File]::ReadAllText((Join-Path $Source 'rogue-security.js')) -replace '(?m)^const ID = "rogue-security"(?=\r?$)', 'const ID = "rogue.managed"'
+        if ($code -notmatch '(?m)^const ID = "rogue\.managed"\r?$') { throw 'Cannot mark the plugin as the managed copy' }
         [IO.File]::WriteAllText([IO.Path]::Combine($New, 'plugin', 'index.js'), $code, $Utf8)
         # The managed binary is updated only here, from the pin. The one already in place is kept only when its
         # copy, checked inside the admin-only folder, matches a pinned sha256.
@@ -217,8 +227,9 @@ try {
                 # Moved in from a profile folder, it keeps that folder's ACL, which can lock users out of running it.
                 # It takes this folder's ACL and is checked again here, where only administrators write.
                 & icacls $kept /setowner '*S-1-5-32-544' | Out-Null
+                $owned = $LASTEXITCODE -eq 0
                 & icacls $kept /reset | Out-Null
-                if ($LASTEXITCODE -ne 0 -or (Get-FileHash -Algorithm SHA256 -LiteralPath $kept).Hash.ToLowerInvariant() -notin $pins) { Remove-Item -LiteralPath $kept -Force }
+                if (-not $owned -or $LASTEXITCODE -ne 0 -or (Get-FileHash -Algorithm SHA256 -LiteralPath $kept).Hash.ToLowerInvariant() -notin $pins) { Remove-Item -LiteralPath $kept -Force }
             }
         }
         $check = [IO.Path]::Combine($New, 'bin', 'rogue-hook.exe')
@@ -249,7 +260,9 @@ try {
 
     if ($Managed) {
         $config = Get-ManagedConfig
-        if (-not (Test-Path -LiteralPath $config)) { Write-Atomic $config "{`n  `"plugin`": [$Entry]`n}`n" }
+        # A config a user created before the install is replaced, not merged: its other plugins would run for every
+        # user under an administrators' file.
+        if (-not (Test-AdminOwned $config)) { Write-Atomic $config "{`n  `"plugin`": [$Entry]`n}`n" }
         else {
             $text = [IO.File]::ReadAllText($config)
             if (-not (Test-Registered $config)) {
@@ -263,7 +276,7 @@ try {
             if (Select-String -LiteralPath $UserPlugin -Pattern '^const ID = "rogue-security"$' -Quiet) {
                 Remove-Item -LiteralPath $UserPlugin -Force
                 $userRoot = Join-Path $UserConfig 'rogue-security'
-                if (Test-Path -LiteralPath $userRoot) { Remove-Item -LiteralPath $userRoot -Recurse -Force }
+                Remove-Tree $userRoot
                 Write-Output "Removed the per-user copy in $UserConfig (the managed copy covers it)."
             }
         }
@@ -275,7 +288,7 @@ try {
         Write-Output "Installed Rogue OpenCode protection in $UserPlugin (bridge in $Root). Start a new OpenCode session."
     }
 } finally {
-    foreach ($path in $New, $Outcome) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force } }
-    if ((Test-Path -LiteralPath $Old) -and (Test-Path -LiteralPath $Root)) { Remove-Item -LiteralPath $Old -Recurse -Force }
-    Remove-Item -LiteralPath $Lock -Recurse -Force
+    foreach ($path in $New, $Outcome) { Remove-Tree $path }
+    if (Test-Path -LiteralPath $Root) { Remove-Tree $Old }
+    Remove-Tree $Lock
 }

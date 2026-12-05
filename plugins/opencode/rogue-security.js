@@ -1,7 +1,7 @@
 // Rogue Security for OpenCode. One dependency-free module: V1 loads `server`, V2 loads `setup`.
 // Each hook becomes a Claude Code hook payload piped to `rogue-hook opencode <Event>`. Any failure allows.
 import { spawn } from "node:child_process"
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs"
+import { accessSync, appendFileSync, constants, existsSync, mkdirSync, readFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -49,12 +49,23 @@ function managedInstalled() {
   try {
     const root = path.join(MANAGED_DIR, "rogue-security")
     if (!existsSync(path.join(root, "plugin", "index.js"))) return false
-    if (!existsSync(path.join(root, "bin", process.platform === "win32" ? "rogue-hook.exe" : "rogue-hook"))) return false
+    // A managed rogue-hook this user can't run evaluates nothing, so the per-user copy keeps working.
+    const bin = path.join(root, "bin", process.platform === "win32" ? "rogue-hook.exe" : "rogue-hook")
+    if (process.platform === "win32" ? !existsSync(bin) : !canRun(bin)) return false
     // A commented-out entry doesn't load the plugin.
     return ["opencode.json", "opencode.jsonc"].some((name) => {
       const file = path.join(MANAGED_DIR, name)
       return existsSync(file) && /^(?!\s*\/\/).*"\.\/rogue-security\/plugin"/m.test(readFileSync(file, "utf8"))
     })
+  } catch {
+    return false
+  }
+}
+
+function canRun(file) {
+  try {
+    accessSync(file, constants.X_OK)
+    return true
   } catch {
     return false
   }
@@ -376,9 +387,9 @@ async function server(input) {
 
     async "tool.execute.after"(info, output) {
       if (!output || typeof output !== "object") return
-      // Code mode reads an MCP result's structuredContent too, so it is checked with the text.
+      // Every model-visible field is checked, including the structuredContent code mode reads.
       const response = Array.isArray(output.content)
-        ? [textOf(output.content), output.structuredContent && JSON.stringify(output.structuredContent)].filter(Boolean).join("\n")
+        ? [...new Set([textOf(output.content), nonEmpty(output.structuredContent), output.output, nonEmpty(output.metadata)].filter(Boolean))].join("\n")
         : { output: output.output, title: output.title, metadata: output.metadata }
       const result = await hooks.after(info.sessionID, info.tool, info.args, info.callID, response)
       if (!result.blocked) return
