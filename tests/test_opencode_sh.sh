@@ -70,6 +70,9 @@ check "managed status passes" 'mrun --status'
 chmod g+w "$MD/rogue-security/bin"
 check "managed status refuses a binary other users can replace" '! mrun --status && grep -q "users other than root" "$H/err"'
 chmod g-w "$MD/rogue-security/bin"
+chmod g+w "$MD"
+check "managed install refuses a config folder other users can change" '! mrun && grep -q "users other than root" "$H/err"'
+chmod g-w "$MD"
 check "per-user install stands down while the managed copy is installed" 'run && grep -q "no per-user copy is installed" "$H/out" && [ ! -e "$PLUGIN" ] && run --status && grep -q "managed OpenCode copy" "$H/out"'
 check "managed uninstall removes the config it created" 'mrun --uninstall && [ ! -e "$MCONF" ] && [ ! -e "$MD/rogue-security" ]'
 

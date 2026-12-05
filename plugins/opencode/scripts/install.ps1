@@ -188,6 +188,8 @@ if ($Managed) {
 New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
 # Users can create folders in ProgramData; one made before this install must not stay theirs. Rogue's own files are
 # all written fresh below, so nothing a user planted inside is reused.
+# Checked before the folder is hardened, which can drop permissions the config inherited from it.
+$configTrusted = $Managed -and (Test-AdminOnly (Get-ManagedConfig))
 if ($Managed) { Protect-AdminOnly $ConfigDir }
 # One installer at a time, so a concurrent run cannot lose the bridge's env file.
 $Lock = Join-Path $ConfigDir '.rogue-security.lock'
@@ -274,7 +276,7 @@ try {
         $config = Get-ManagedConfig
         # A config a user created or may write is replaced, not merged: its other plugins would run for every user
         # under an administrators' file.
-        if (-not (Test-AdminOnly $config)) { Write-Atomic $config "{`n  `"plugin`": [$Entry]`n}`n" }
+        if (-not $configTrusted) { Write-Atomic $config "{`n  `"plugin`": [$Entry]`n}`n" }
         else {
             $text = [IO.File]::ReadAllText($config)
             if (-not (Test-Registered $config)) {
@@ -305,9 +307,9 @@ try {
     foreach ($path in $New, $Outcome) { Remove-Tree $path }
     # Until the new bridge is published, a failure puts the previous one back.
     if (-not $published -and (Test-Path -LiteralPath $Old)) {
-        Remove-Tree $Root
-        Move-Item -LiteralPath $Old -Destination $Root
+        try { Remove-Tree $Root; Move-Item -LiteralPath $Old -Destination $Root }
+        catch { Write-Warning "Could not restore ${Root}; the previous bridge is kept in $Old." }
     }
-    Remove-Tree $Old
+    if ($published) { Remove-Tree $Old }
     Remove-Tree $Lock
 }

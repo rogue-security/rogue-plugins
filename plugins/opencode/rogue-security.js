@@ -296,6 +296,8 @@ function core(host) {
     async started(sessionID, parentID, cwd) {
       parents.set(sessionID, parentID ?? null)
       if (started.has(sessionID)) return
+      // An ancestry that can't be resolved yet is started by a later event, under the right root.
+      if (parentID && !(await rootOf(sessionID)).resolved) return
       started.add(sessionID)
       if (parentID) return send("SubagentStart", sessionID, { cwd })
       return send("SessionStart", sessionID, { source: "startup", cwd })

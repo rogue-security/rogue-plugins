@@ -172,6 +172,8 @@ fi
 
 if [ "$MANAGED" = 1 ]; then
   [ "$(id -u)" = 0 ] || die "--managed must run as root."
+  # Every user loads this folder's config, so no other user may be able to swap it or a folder above it.
+  [ ! -d "$CONFIG_DIR" ] || rogue_dir_chain_is_protected "$CONFIG_DIR" || die "$CONFIG_DIR or a folder above it can be changed by users other than root."
   # Every user's OpenCode reads the managed config and runs the binary, whatever root's umask.
   umask 022
 elif [ "$MODE" = install ] && managed_present; then
@@ -192,8 +194,11 @@ MHOME="$CONFIG_DIR/.rogue-security.home-$$"
 # Until the new bridge is published, a failure puts the previous one back.
 PUBLISHED=0
 cleanup() {
-  if [ "$PUBLISHED" = 0 ] && [ -d "$NEW.old" ]; then rm -rf "$ROOT" && mv "$NEW.old" "$ROOT"; fi
-  rm -rf "$NEW" "$NEW.old" "$TMP" "$OUTCOME" "$MHOME" "$LOCK"
+  if [ "$PUBLISHED" = 0 ] && [ -d "$NEW.old" ]; then
+    { rm -rf "$ROOT" && mv "$NEW.old" "$ROOT"; } || echo "Could not restore $ROOT; the previous bridge is kept in $NEW.old." >&2
+  fi
+  [ -d "$NEW.old" ] && [ "$PUBLISHED" = 0 ] || rm -rf "$NEW.old"
+  rm -rf "$NEW" "$TMP" "$OUTCOME" "$MHOME" "$LOCK"
 }
 trap cleanup EXIT
 

@@ -61,12 +61,12 @@ if [ "${ROGUE_NATIVE_BRIDGE_LOCKED:-}" != 1 ]; then
   LOCK="$HOME/.rogue/.self-update.lock"
   if command -v flock >/dev/null 2>&1; then
     # A held lock makes flock exit 1; this step always exits 0.
-    flock -n "$LOCK" sh "$0" "$ROOT"
+    flock -n "$LOCK" sh "$0" "$ROOT" ${2:+"$2"}
     exit 0
   elif command -v perl >/dev/null 2>&1; then
     # $^F keeps the lock's descriptor open across exec.
     exec perl -MFcntl=:flock -e '$^F = 255; open(my $l, ">>", shift) or exit 0; flock($l, LOCK_EX | LOCK_NB) or exit 0; exec @ARGV or exit 0' \
-      "$LOCK" sh "$0" "$ROOT"
+      "$LOCK" sh "$0" "$ROOT" ${2:+"$2"}
   fi
   give_up "no flock or perl to take the update lock"
 fi

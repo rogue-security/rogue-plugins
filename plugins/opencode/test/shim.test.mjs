@@ -288,6 +288,26 @@ describe("V1 server hooks", () => {
   })
 })
 
+describe("V1 session ancestry", () => {
+  test("a subagent whose ancestry can't be resolved yet starts later under the right root", async () => {
+    const { mod } = await load()
+    const { input } = v1Input({ child: { parentID: "mid" }, mid: { parentID: "top" } })
+    const get = input.client.session.get
+    let fail = true
+    input.client.session.get = async (arg) => {
+      if (arg.path.id === "mid" && fail) throw new Error("busy")
+      return get(arg)
+    }
+    const hooks = await mod.server(input)
+    await hooks.event({ event: { type: "session.created", properties: { info: { id: "child", parentID: "mid", directory: PROJECT } } } })
+    assert.deepEqual(calls(), [])
+    fail = false
+    await hooks["tool.execute.before"]({ tool: "bash", sessionID: "child", callID: "c1" }, { args: { command: "ls" } })
+    const start = calls().find((c) => c.event === "SubagentStart")
+    assert.deepEqual([start.payload.session_id, start.payload.agent_id], ["top", "child"])
+  })
+})
+
 describe("V2 setup hooks", () => {
   test("registers nothing for V1's partial context", async () => {
     const { mod } = await load()
