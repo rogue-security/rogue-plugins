@@ -159,6 +159,8 @@ fi
 mkdir -p "$CONFIG_DIR" || die "Cannot create $CONFIG_DIR"
 # One installer at a time, so a concurrent run cannot lose the bridge's env file.
 LOCK="$CONFIG_DIR/.rogue-security.lock"
+# A lock left by a killed run is taken over after 10 minutes, so Fleet retries and updates are not stuck behind it.
+[ -z "$(find "$LOCK" -maxdepth 0 -mmin +10 2>/dev/null)" ] || rm -rf "$LOCK"
 mkdir "$LOCK" 2>/dev/null || die "Another OpenCode installer is running, or a previous run was interrupted. If none is running, remove $LOCK and retry."
 NEW="$CONFIG_DIR/.rogue-security.new-$$"
 TMP="$CONFIG_DIR/.rogue-security.tmp-$$"

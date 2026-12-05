@@ -165,6 +165,8 @@ New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
 if ($Managed) { Protect-AdminOnly $ConfigDir }
 # One installer at a time, so a concurrent run cannot lose the bridge's env file.
 $Lock = Join-Path $ConfigDir '.rogue-security.lock'
+# A lock left by a killed run is taken over after 10 minutes, so Fleet retries and updates are not stuck behind it.
+if ((Test-Path -LiteralPath $Lock) -and (Get-Item -LiteralPath $Lock -Force).CreationTime -lt (Get-Date).AddMinutes(-10)) { Remove-Item -LiteralPath $Lock -Recurse -Force }
 New-Item -ItemType Directory -Path $Lock -ErrorAction Stop | Out-Null
 $New = Join-Path $ConfigDir ".rogue-security.new-$PID"
 $Old = "$New.old"
@@ -209,6 +211,13 @@ try {
         if (-not (Test-Path -LiteralPath $kept)) {
             $env:ROGUE_NATIVE_BRIDGE_DIR = Join-Path $New 'bin'
             & powershell -NoProfile -ExecutionPolicy Bypass -File $installer -Root $New
+            if (Test-Path -LiteralPath $kept) {
+                # Moved in from a profile folder, it keeps that folder's ACL, which can lock users out of running it.
+                # It takes this folder's ACL and is checked again here, where only administrators write.
+                & icacls $kept /setowner '*S-1-5-32-544' | Out-Null
+                & icacls $kept /reset | Out-Null
+                if ($LASTEXITCODE -ne 0 -or (Get-FileHash -Algorithm SHA256 -LiteralPath $kept).Hash.ToLowerInvariant() -notin $pins) { Remove-Item -LiteralPath $kept -Force }
+            }
         }
         $check = [IO.Path]::Combine($New, 'bin', 'rogue-hook.exe')
     } else {

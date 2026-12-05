@@ -43,7 +43,8 @@ printf "ROGUE_API_KEY=x\n" > "$ROOT/env"; chmod 600 "$ROOT/env"
 check "reinstall keeps the bridge env file, no leftovers" 'run && [ "$(cat "$ROOT/env")" = "ROGUE_API_KEY=x" ] && [ -z "$(ls -A "$C" | grep "^\.rogue")" ]'
 mkdir "$C/.rogue-security.lock"
 check "refuses while another install holds the lock" '! run && grep -q "remove .*lock and retry" "$H/err"'
-rmdir "$C/.rogue-security.lock"
+touch -t 200001010000 "$C/.rogue-security.lock"
+check "a lock left by a killed run is taken over after 10 minutes" 'run && [ ! -e "$C/.rogue-security.lock" ]'
 check "OPENCODE_CONFIG_DIR wins" 'OPENCODE_CONFIG_DIR="$H/oc" run && [ -r "$H/oc/plugins/rogue-security.js" ] && [ -r "$H/oc/rogue-security/plugin.json" ]'
 check "XDG_CONFIG_HOME is used" 'XDG_CONFIG_HOME="$H/xdg" run && [ -r "$H/xdg/opencode/plugins/rogue-security.js" ]'
 check "a relative config folder is refused" '! OPENCODE_CONFIG_DIR=rel run && [ ! -e rel ]'

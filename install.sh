@@ -1204,7 +1204,7 @@ install_claude_managed() {
   note "Run ${C_DIM}/status${C_RESET} in Claude Code: Setting sources should list Enterprise managed settings (drop-ins)."
 }
 
-usage() { sed -n '2,57p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,59p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; }
 
 parse_args() {
   while [ "$#" -gt 0 ]; do
@@ -1232,7 +1232,7 @@ parse_args() {
       --non-interactive) NON_INTERACTIVE=1 ;;
       --no-statusline)   ROGUE_NO_STATUSLINE=1 ;;
       --managed)         MANAGED=1 ;;
-      --status|--uninstall) PLUGIN_OP="$arg" ;;
+      --status|--uninstall) [ -z "$PLUGIN_OP" ] || die "Use --status or --uninstall, not both."; PLUGIN_OP="$arg" ;;
       -h|--help)         usage; exit 0 ;;
       *)                 die "Unknown argument: $arg (try --help)" ;;
     esac

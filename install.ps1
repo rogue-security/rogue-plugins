@@ -705,7 +705,9 @@ if ($env:ROGUE_INSTALL_LIB_ONLY) { return }
 
 # Managed install, status and uninstall go straight to the OpenCode installer: no key, no other agents.
 if ($Managed -or $Status -or $Uninstall) {
-    if (-not $OpenCode) { Die '-Managed, -Status and -Uninstall work with -OpenCode only.' }
+    $others = 'Claude', 'Codex', 'Cursor', 'Gemini', 'Copilot', 'Antigravity', 'Kiro', 'Muse', 'Cortex', 'GrokBuild' | Where-Object { Get-Variable $_ -ValueOnly }
+    if (-not $OpenCode -or $others) { Die '-Managed, -Status and -Uninstall work with -OpenCode only.' }
+    if ($Status -and $Uninstall) { Die 'Use -Status or -Uninstall, not both.' }
     try { Invoke-OpenCodeInstaller @(@('-Managed', '-Status', '-Uninstall') | Where-Object { (Get-Variable $_.TrimStart('-') -ValueOnly) }) }
     catch { Die "OpenCode: $($_.Exception.Message)" }
     exit 0

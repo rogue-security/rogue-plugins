@@ -27,6 +27,9 @@ const TOOLS = {
   grep: "Grep",
   glob: "Glob",
   webfetch: "WebFetch",
+  websearch: "WebSearch",
+  todowrite: "TodoWrite",
+  list: "LS",
   task: "Task",
   subagent: "Task",
 }
@@ -147,6 +150,7 @@ function core(host) {
   const turns = new Map()
   const stopped = new Map()
   const started = new Set()
+  const unmatched = new Set()
   let servers
 
   async function rootOf(id) {
@@ -208,8 +212,11 @@ function core(host) {
       const prefix = `${sanitize(name)}_`
       if (raw.startsWith(prefix) && (!best || prefix.length > sanitize(best).length + 1)) best = name
     }
-    // A failed or stale lookup is retried on the next unmatched tool instead of being kept for the session.
-    if (!best) servers = undefined
+    // A failed or stale lookup is retried once for each new unmatched tool name, not on every call.
+    if (!best && !unmatched.has(raw)) {
+      unmatched.add(raw)
+      servers = undefined
+    }
     return best ? `mcp__${best}__${raw.slice(sanitize(best).length + 1)}` : raw
   }
 
@@ -386,6 +393,8 @@ async function server(input) {
   }
 }
 
+const nonEmpty = (value) => (value && typeof value === "object" && Object.keys(value).length ? JSON.stringify(value) : undefined)
+
 const textOf = (content) =>
   typeof content === "string"
     ? content
@@ -434,7 +443,8 @@ async function setup(ctx) {
     const response =
       event.status === "error"
         ? { error: event.error?.message }
-        : textOf(event.result?.content) || event.result?.output
+        : // Every model-visible field is checked, as on V1.
+          [...new Set([textOf(event.result?.content), event.result?.output, nonEmpty(event.result?.metadata)].filter(Boolean))].join("\n")
     const result = await hooks.after(event.sessionID, event.tool, event.input, event.id, response)
     if (!result.blocked) return
     if (event.status === "error") event.error = { message: result.reason }

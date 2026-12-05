@@ -314,8 +314,14 @@ describe("V2 setup hooks", () => {
     const failed = { tool: "read", sessionID: "s1", id: "c6", input: {}, status: "error", error: { message: "AKIA in error" } }
     await hooks["tool.execute.after"](failed)
     assert.deepEqual(failed.error, { message: "Blocked by Rogue Security: leak" })
+    // Benign text content does not hide a secret in output or metadata.
+    const mixed = { tool: "read", sessionID: "s1", id: "c7", input: {}, status: "completed", result: { content: [{ type: "text", text: "ok" }], output: "ok", metadata: { key: "AKIA" } } }
+    await hooks["tool.execute.after"](mixed)
     const post = calls().filter((c) => c.event === "PostToolUse").map((c) => c.payload)
-    assert.deepEqual([post[0].tool_response, post[1].tool_response], ["AKIA", { error: "AKIA in error" }])
+    assert.deepEqual(
+      post.map((p) => p.tool_response),
+      ['AKIA\n{"a":1}', { error: "AKIA in error" }, 'ok\n{"key":"AKIA"}'],
+    )
     cleanup()
   })
 
