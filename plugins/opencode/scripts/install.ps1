@@ -192,8 +192,9 @@ New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
 $managedConfig = Get-ManagedConfig
 $configTrusted = $Managed -and (Test-AdminOnly $managedConfig)
 if ($Managed) { Protect-AdminOnly $ConfigDir }
-# Checked again once users can no longer change the folder, so a config switched or replaced in between isn't trusted.
-$configTrusted = $configTrusted -and ((Get-ManagedConfig) -eq $managedConfig) -and (Test-AdminOnly $managedConfig)
+# Checked again once users can no longer change the folder, so a config replaced in between isn't trusted.
+$configTrusted = $configTrusted -and (Test-AdminOnly $managedConfig)
+if ($Managed -and (Get-ManagedConfig) -ne $managedConfig) { throw "A config file appeared in $ManagedDir during the install. Check $ManagedDir and run the installer again." }
 # One installer at a time, so a concurrent run cannot lose the bridge's env file.
 $Lock = Join-Path $ConfigDir '.rogue-security.lock'
 # A lock left by a killed run is taken over after 10 minutes, so Fleet retries and updates are not stuck behind it.
@@ -206,8 +207,10 @@ $Outcome = Join-Path $ConfigDir ".rogue-security.outcome-$PID"
 try {
     if ($Uninstall) {
         if ($Managed) {
-            $config = Get-ManagedConfig
-            if ((Test-Path -LiteralPath $config) -and [IO.File]::ReadAllText($config).Contains($Entry)) {
+            $config = $managedConfig
+            # A config a user created or may write is removed, not rewritten: an administrators' copy would promote it.
+            if ((Test-Path -LiteralPath $config) -and -not $configTrusted) { Remove-Item -LiteralPath $config -Force }
+            elseif ((Test-Path -LiteralPath $config) -and [IO.File]::ReadAllText($config).Contains($Entry)) {
                 $text = Remove-Entry ([IO.File]::ReadAllText($config))
                 # A config this installer created holds nothing else.
                 if (($text -replace '\s', '') -in '{}', '{"plugin":[]}') { Remove-Item -LiteralPath $config -Force } else { Write-Atomic $config $text }

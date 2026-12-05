@@ -205,7 +205,9 @@ trap cleanup EXIT
 if [ "$MODE" = --uninstall ]; then
   if [ "$MANAGED" = 1 ]; then
     CONFIG="$(managed_config)"
-    if [ -f "$CONFIG" ] && grep -qF "$ENTRY" "$CONFIG"; then
+    # A config a user created or may write is removed, not rewritten: a root-owned copy would promote it.
+    if [ -f "$CONFIG" ] && ! root_owned "$CONFIG"; then rm -f "$CONFIG" || die "Cannot remove $CONFIG"
+    elif [ -f "$CONFIG" ] && grep -qF "$ENTRY" "$CONFIG"; then
       { remove_entry "$CONFIG" > "$TMP" && chmod 644 "$TMP" && mv -f "$TMP" "$CONFIG"; } || die "Cannot update $CONFIG"
       # A config this installer created holds nothing else.
       case "$(tr -d ' \t\r\n' < "$CONFIG")" in '{}' | '{"plugin":[]}') rm -f "$CONFIG" ;; esac
