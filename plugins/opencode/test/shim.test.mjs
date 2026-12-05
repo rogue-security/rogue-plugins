@@ -458,6 +458,15 @@ describe("per-user copy beside a managed one", () => {
         assert.ok(await active(), "a managed rogue-hook this user can't run does not count")
         chmodSync(bin, 0o755)
       }
+      for (const config of [
+        '{ "plugin": [] /* "./rogue-security/plugin" */ }',
+        '{ "plugin": ["corp"], "instructions": ["./rogue-security/plugin"] }',
+        '{ "plugin": ["./rogue-security/plugin"',
+      ]) {
+        writeFileSync(path.join(MANAGED_DIR, "opencode.jsonc"), config)
+        assert.ok(await active(), `not registered: ${config}`)
+      }
+      writeFileSync(path.join(MANAGED_DIR, "opencode.jsonc"), '{\n  // admin\n  "plugin": [\n    "./rogue-security/plugin",\n  ],\n}')
       assert.deepEqual(await mod.server(v1Input().input), {})
       const { ctx, hooks } = v2Context()
       await mod.setup(ctx)
