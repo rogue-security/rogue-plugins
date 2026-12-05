@@ -8,7 +8,11 @@ $PsExe = (Get-Process -Id $PID).Path
 $OnWindows = $PSVersionTable.PSVersion.Major -eq 5 -or $IsWindows
 function Check { param([string]$Name, [scriptblock]$Test)
     $ok = $false; try { $ok = [bool](& $Test) } catch {}
-    if ($ok) { Write-Host "ok   $Name" } else { Write-Host "FAIL $Name"; $script:fails++ }
+    if ($ok) { Write-Host "ok   $Name" } else {
+        Write-Host "FAIL $Name"; $script:fails++
+        $out = Join-Path $H 'out'
+        if (Test-Path -LiteralPath $out) { Get-Content -LiteralPath $out | ForEach-Object { Write-Host "     | $_" } }
+    }
 }
 function Read-Text { param([string]$Path) [IO.File]::ReadAllText($Path) }
 $H = Join-Path ([IO.Path]::GetTempPath()) ("opencode-ps1 ' home-" + [IO.Path]::GetRandomFileName())
