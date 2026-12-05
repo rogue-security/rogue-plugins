@@ -167,6 +167,7 @@ function core(host) {
   const turns = new Map()
   const stopped = new Map()
   const started = new Set()
+  const starting = new Map()
   const unmatched = new Set()
   let servers
 
@@ -195,10 +196,18 @@ function core(host) {
     // An unresolved ancestry waits for a later event rather than starting the session under the wrong root.
     if (resolved && !started.has(sessionID) && !["SessionStart", "SubagentStart", "SessionEnd"].includes(event)) {
       started.add(sessionID)
-      const start = await send(root === sessionID ? "SessionStart" : "SubagentStart", sessionID, {
-        ...(root === sessionID ? { source: "startup" } : {}),
-        cwd: fields.cwd ?? (await host.cwd(sessionID)) ?? process.cwd(),
-      })
+      starting.set(
+        sessionID,
+        (async () =>
+          send(root === sessionID ? "SessionStart" : "SubagentStart", sessionID, {
+            ...(root === sessionID ? { source: "startup" } : {}),
+            cwd: fields.cwd ?? (await host.cwd(sessionID)) ?? process.cwd(),
+          }))(),
+      )
+    }
+    // Every event after an inferred start waits for its verdict, so a parallel tool call can't run past a kill.
+    if (starting.has(sessionID) && !["SessionStart", "SubagentStart", "SessionEnd"].includes(event)) {
+      const start = await starting.get(sessionID)
       if (start.killed) return start
     }
     const payload = {
@@ -319,7 +328,9 @@ function core(host) {
       const turn = turns.get(sessionID)
       if (!turn || stopped.get(sessionID) === turn.id) return
       stopped.set(sessionID, turn.id)
-      const { root } = await rootOf(sessionID)
+      const { root, resolved } = await rootOf(sessionID)
+      // Stop vs SubagentStop needs the ancestry; an unresolved one is left for the next idle.
+      if (!resolved) return void stopped.delete(sessionID)
       const fields = {
         last_assistant_message: [...turn.parts.values()].join("\n"),
         ...(turn.model ? { model: turn.model } : {}),

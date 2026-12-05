@@ -207,7 +207,7 @@ if [ "$MODE" = --uninstall ]; then
     CONFIG="$(managed_config)"
     # A config a user created or may write is removed, not rewritten: a root-owned copy would promote it.
     if [ -f "$CONFIG" ] && ! root_owned "$CONFIG"; then rm -f "$CONFIG" || die "Cannot remove $CONFIG"
-    elif [ -f "$CONFIG" ] && grep -qF "$ENTRY" "$CONFIG"; then
+    elif [ -f "$CONFIG" ] && registered "$CONFIG"; then
       { remove_entry "$CONFIG" > "$TMP" && chmod 644 "$TMP" && mv -f "$TMP" "$CONFIG"; } || die "Cannot update $CONFIG"
       # A config this installer created holds nothing else.
       case "$(tr -d ' \t\r\n' < "$CONFIG")" in '{}' | '{"plugin":[]}') rm -f "$CONFIG" ;; esac
@@ -242,7 +242,7 @@ if [ "$MANAGED" = 1 ]; then
 else
   # A missing binary is installed from the pin; an older one updates itself from the Rogue API.
   if [ ! -e "$BIN" ]; then
-    ROGUE_NATIVE_BRIDGE_RETRY=0 ROGUE_NATIVE_BRIDGE_OUTCOME="$OUTCOME" sh "$NEW/scripts/native-bridge-install.sh" "$NEW" </dev/null
+    ROGUE_NATIVE_BRIDGE_RETRY=0 ROGUE_NATIVE_BRIDGE_OUTCOME="$OUTCOME" sh "$NEW/scripts/native-bridge-install.sh" "$NEW" "${BIN%/*}" </dev/null
   elif ! binary_ok "$BIN"; then
     env -u ROGUE_PLUGIN_ROOT -u CLAUDE_PLUGIN_ROOT "$BIN" self-update claude </dev/null >/dev/null 2>&1
   fi

@@ -306,6 +306,36 @@ describe("V1 session ancestry", () => {
     const start = calls().find((c) => c.event === "SubagentStart")
     assert.deepEqual([start.payload.session_id, start.payload.agent_id], ["top", "child"])
   })
+
+  test("a child's turn isn't stopped as a root while its ancestry is unresolved", async () => {
+    const { mod } = await load()
+    const { input } = v1Input({ child: { parentID: "mid" }, mid: { parentID: "top" } })
+    const get = input.client.session.get
+    let fail = true
+    input.client.session.get = async (arg) => {
+      if (arg.path.id === "mid" && fail) throw new Error("busy")
+      return get(arg)
+    }
+    const hooks = await mod.server(input)
+    const ev = (type, properties) => hooks.event({ event: { type, properties } })
+    await ev("message.updated", { info: { id: "m1", sessionID: "child", role: "assistant", providerID: "p", modelID: "m" } })
+    await ev("session.idle", { sessionID: "child" })
+    assert.deepEqual(calls(), [])
+    fail = false
+    await ev("session.idle", { sessionID: "child" })
+    const stop = calls().find((c) => c.event.endsWith("Stop"))
+    assert.deepEqual([stop.event, stop.payload.session_id, stop.payload.agent_id], ["SubagentStop", "top", "child"])
+  })
+
+  test("parallel tool calls wait for the inferred start, so a kill stops them all", async () => {
+    const { mod } = await load()
+    const hooks = await mod.server(v1Input().input)
+    rules({ SessionStart: { continue: false, stopReason: "killed" } })
+    const gate = (id) => hooks["tool.execute.before"]({ tool: "bash", sessionID: "s1", callID: id }, { args: { command: "ls" } })
+    const results = await Promise.allSettled([gate("c1"), gate("c2")])
+    assert.deepEqual(results.map((r) => r.status), ["rejected", "rejected"])
+    assert.deepEqual(calls().map((c) => c.event), ["SessionStart"])
+  })
 })
 
 describe("V2 setup hooks", () => {

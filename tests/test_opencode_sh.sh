@@ -108,6 +108,9 @@ check "an existing last \"plugin\": [] survives install and uninstall as valid J
 printf '{\n  "plugin": ["corp"] /* "./rogue-security/plugin" */\n}\n' > "$MD/opencode.jsonc"
 fake_bin "$MD/rogue-security/bin/rogue-hook"
 check "an entry inside a comment is not a registration" 'mrun && grep -q "\"plugin\": \[\"./rogue-security/plugin\", \"corp\"\]" "$MD/opencode.jsonc" && mrun --uninstall'
+printf '{\n  "plugin": [\n    "a" // "./rogue-security/plugin"\n    , "b"\n  ]\n}\n' > "$MD/opencode.jsonc"
+cp "$MD/opencode.jsonc" "$P/original.jsonc"
+check "uninstall leaves a config whose only entry is in a comment untouched" 'mrun --uninstall && cmp -s "$P/original.jsonc" "$MD/opencode.jsonc"'
 # As root this would install the real managed copy, so it runs only for other users.
 check "--managed needs root" '[ "$(id -u)" = 0 ] || { ! bash "$INSTALL" --managed >/dev/null 2>"$H/err" && grep -q "must run as root" "$H/err"; }'
 

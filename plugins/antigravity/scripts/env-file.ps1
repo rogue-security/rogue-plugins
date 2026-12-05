@@ -58,7 +58,8 @@ function Test-RogueDirChain {
             $d = [IO.Path]::GetFullPath($Path).TrimEnd('\')
             if (-not ($d.Equals($top, 'OrdinalIgnoreCase') -or $d.StartsWith("$top\", 'OrdinalIgnoreCase'))) { return $false }
             while ($true) {
-                $item = Get-Item -Force -LiteralPath $d -ErrorAction SilentlyContinue
+                # Only a confirmed not-found skips a component; any other lookup error fails the check.
+                $item = try { Get-Item -Force -LiteralPath $d -ErrorAction Stop } catch [System.Management.Automation.ItemNotFoundException] { $null }
                 if ($item) {
                     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
                     if (-not (Test-RogueProtectedPath $d)) { return $false }
@@ -74,7 +75,7 @@ function Test-RogueDirChain {
             $replace = [System.Security.AccessControl.FileSystemRights]'Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership'
             for ($d = Split-Path -Parent $top; $d; $d = Split-Path -Parent $d) {
                 # Not created yet (the installer makes it, then checks again).
-                $item = Get-Item -Force -LiteralPath $d -ErrorAction SilentlyContinue
+                $item = try { Get-Item -Force -LiteralPath $d -ErrorAction Stop } catch [System.Management.Automation.ItemNotFoundException] { $null }
                 if (-not $item) { continue }
                 if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
                 $acl = Get-Acl -LiteralPath $d -ErrorAction Stop

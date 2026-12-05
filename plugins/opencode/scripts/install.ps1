@@ -192,20 +192,27 @@ New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
 # Users can create folders in ProgramData; one made before this install must not stay theirs. Rogue's own files are
 # all written fresh below, so nothing a user planted inside is reused.
 # Checked before the folder is hardened, which can drop permissions the config inherited from it.
-$managedConfig = Get-ManagedConfig
 $configText = $null
 $configTrusted = $false
-if ($Managed -and (Test-Path -LiteralPath $managedConfig -PathType Leaf)) {
-    # Held open without write or delete sharing while it is read and checked, so the file checked is the file read;
-    # only this text is merged later, so a file swapped in afterwards is never what gets kept.
-    $fs = [IO.File]::Open($managedConfig, 'Open', 'Read', 'Read')
-    try { $configText = (New-Object IO.StreamReader($fs)).ReadToEnd(); $configTrusted = Test-AdminOnly $managedConfig } finally { $fs.Dispose() }
+$untrusted = @()
+if ($Managed) {
+    foreach ($name in 'opencode.json', 'opencode.jsonc') {
+        $f = Join-Path $ManagedDir $name
+        if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { continue }
+        # Held open without write or delete sharing while it is read and checked, so the file checked is the file read;
+        # only this text is merged later, so a file swapped in afterwards is never what gets kept.
+        $fs = [IO.File]::Open($f, 'Open', 'Read', 'Read')
+        try { $text = (New-Object IO.StreamReader($fs)).ReadToEnd(); $ok = Test-AdminOnly $f } finally { $fs.Dispose() }
+        if (-not $ok) { $untrusted += $f } elseif (-not $configTrusted) { $configTrusted = $true; $configText = $text; $managedConfig = $f }
+    }
+    Protect-AdminOnly $ConfigDir
+    # Hardening can drop the grant that made one untrusted, so they go now: a run that fails later must not leave a
+    # retry looking at an administrators' file with a user's contents.
+    foreach ($f in $untrusted) { Remove-Item -LiteralPath $f -Force }
+    if (-not $configTrusted) { $managedConfig = Get-ManagedConfig }
+    $now = Get-ManagedConfig
+    if ((Test-Path -LiteralPath $now -PathType Leaf) -and $now -ne $managedConfig) { throw "A config file appeared in $ManagedDir during the install. Check $ManagedDir and run the installer again." }
 }
-if ($Managed) { Protect-AdminOnly $ConfigDir }
-# Hardening can drop the grant that made it untrusted, so it goes now: a run that fails later must not leave a retry
-# looking at an administrators' file with a user's contents.
-if ($Managed -and $null -ne $configText -and -not $configTrusted) { Remove-Item -LiteralPath $managedConfig -Force; $configText = $null }
-if ($Managed -and (Get-ManagedConfig) -ne $managedConfig) { throw "A config file appeared in $ManagedDir during the install. Check $ManagedDir and run the installer again." }
 # One installer at a time, so a concurrent run cannot lose the bridge's env file.
 $Lock = Join-Path $ConfigDir '.rogue-security.lock'
 # A lock left by a killed run is taken over after 10 minutes, so Fleet retries and updates are not stuck behind it.
@@ -214,6 +221,7 @@ New-Item -ItemType Directory -Path $Lock -ErrorAction Stop | Out-Null
 $New = Join-Path $ConfigDir ".rogue-security.new-$PID"
 $Old = "$New.old"
 $published = $false
+$moved = $false
 $Outcome = Join-Path $ConfigDir ".rogue-security.outcome-$PID"
 try {
     if ($Uninstall) {
@@ -221,7 +229,7 @@ try {
             $config = $managedConfig
             # A config a user created or may write is removed, not rewritten: an administrators' copy would promote it.
             if ((Test-Path -LiteralPath $config) -and -not $configTrusted) { Remove-Item -LiteralPath $config -Force }
-            elseif ((Test-Path -LiteralPath $config) -and $configText.Contains($Entry)) {
+            elseif ((Test-Path -LiteralPath $config) -and (Test-Registered -Text $configText)) {
                 $text = Remove-Entry $configText
                 # A config this installer created holds nothing else.
                 if (($text -replace '\s', '') -in '{}', '{"plugin":[]}') { Remove-Item -LiteralPath $config -Force } else { Write-Atomic $config $text }
@@ -270,7 +278,7 @@ try {
         $check = [IO.Path]::Combine($New, 'bin', 'rogue-hook.exe')
     } else {
         # A missing binary is installed from the pin; an older one updates itself from the Rogue API.
-        if (-not (Test-Path -LiteralPath $Bin)) { & powershell -NoProfile -ExecutionPolicy Bypass -File $installer -Root $New }
+        if (-not (Test-Path -LiteralPath $Bin)) { & powershell -NoProfile -ExecutionPolicy Bypass -File $installer -Root $New -Dest (Split-Path $Bin) }
         elseif (-not (Test-Binary $Bin)) {
             $saved = $env:ROGUE_PLUGIN_ROOT, $env:CLAUDE_PLUGIN_ROOT
             $env:ROGUE_PLUGIN_ROOT = $null; $env:CLAUDE_PLUGIN_ROOT = $null
@@ -288,6 +296,7 @@ try {
 
     if (Test-Path -LiteralPath $Root) { Move-Item -LiteralPath $Root -Destination $Old }
     Move-Item -LiteralPath $New -Destination $Root
+    $moved = $true
 
     if ($Managed) {
         $config = $managedConfig
@@ -303,6 +312,7 @@ try {
             # Rewritten even when unchanged, so a file a user created before the install becomes administrators'.
             Write-Atomic $config $text
         }
+        $published = $true
         if (Test-Path -LiteralPath $UserPlugin) {
             if (Select-String -LiteralPath $UserPlugin -Pattern '^const ID = "rogue-security"$' -Quiet) {
                 Remove-Item -LiteralPath $UserPlugin -Force
@@ -312,7 +322,6 @@ try {
             }
         }
         if (-not (Test-Path -LiteralPath (Join-Path $env:ProgramData 'rogue\env'))) { Write-Warning "$(Join-Path $env:ProgramData 'rogue\env') is missing; the managed hooks stay silent until it holds ROGUE_API_KEY." }
-        $published = $true
         Write-Output "Installed Rogue OpenCode protection for every user ($Root, registered in $config). Start a new OpenCode session."
     } else {
         New-Item -ItemType Directory -Force -Path (Split-Path $UserPlugin) | Out-Null
@@ -321,12 +330,12 @@ try {
         Write-Output "Installed Rogue OpenCode protection in $UserPlugin (bridge in $Root). Start a new OpenCode session."
     }
 } finally {
-    foreach ($path in $New, $Outcome) { Remove-Tree $path }
-    # Until the new bridge is published, a failure puts the previous one back.
-    if (-not $published -and (Test-Path -LiteralPath $Old)) {
-        try { Remove-Tree $Root; Move-Item -LiteralPath $Old -Destination $Root }
+    foreach ($path in $New, $Outcome) { try { Remove-Tree $path } catch { Write-Warning "Could not remove ${path}: $_" } }
+    # Until the new bridge is published, a failure puts the previous one back, or removes a first install's.
+    if (-not $published -and ($moved -or (Test-Path -LiteralPath $Old))) {
+        try { if ($moved) { Remove-Tree $Root }; if (Test-Path -LiteralPath $Old) { Move-Item -LiteralPath $Old -Destination $Root } }
         catch { Write-Warning "Could not restore ${Root}; the previous bridge is kept in $Old." }
     }
-    if ($published) { Remove-Tree $Old }
+    if ($published) { try { Remove-Tree $Old } catch { Write-Warning "Could not remove ${Old}: $_" } }
     Remove-Tree $Lock
 }
