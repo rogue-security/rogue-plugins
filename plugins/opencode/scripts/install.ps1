@@ -192,7 +192,9 @@ try {
     if ($Managed) { Protect-AdminOnly $New }
     foreach ($item in 'plugin.json', 'rogue-hook.json', 'rogue-security.js', 'scripts') { Copy-Item -LiteralPath (Join-Path $Source $item) -Destination $New -Recurse -Force }
     # An update keeps a credential file placed in the bridge folder.
-    if (Test-Path -LiteralPath (Join-Path $Root 'env')) { Copy-Item -LiteralPath (Join-Path $Root 'env') -Destination $New }
+    # The managed copy reads its key only from the system env file: copied into this folder, a planted env would
+    # become administrators' and trusted.
+    if (-not $Managed -and (Test-Path -LiteralPath (Join-Path $Root 'env'))) { Copy-Item -LiteralPath (Join-Path $Root 'env') -Destination $New }
 
     $installer = [IO.Path]::Combine($New, 'scripts', 'native-bridge-install.ps1')
     $env:ROGUE_NATIVE_BRIDGE_RETRY = '0'

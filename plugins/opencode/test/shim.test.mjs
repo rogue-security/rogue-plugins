@@ -175,6 +175,17 @@ describe("V1 server hooks", () => {
     assert.equal(pre[3].tool_name, "mcp__opencode__list_resources")
   })
 
+  test("an MCP server connected after the list was cached is named on its first call", async () => {
+    const { mod } = await load()
+    const mcp = { gh: { type: "local" } }
+    const hooks = await mod.server(v1Input({}, mcp).input)
+    await hooks["tool.execute.before"]({ tool: "gh_list", sessionID: "s1", callID: "c1" }, { args: {} })
+    mcp.late = { type: "local" }
+    await hooks["tool.execute.before"]({ tool: "late_run", sessionID: "s1", callID: "c2" }, { args: {} })
+    const pre = calls().filter((c) => c.event === "PreToolUse").map((c) => c.payload.tool_name)
+    assert.deepEqual(pre, ["mcp__gh__list", "mcp__late__run"])
+  })
+
   test("a patch is checked once per target and blocked when any is denied", async () => {
     const { mod } = await load()
     const hooks = await mod.server(v1Input().input)

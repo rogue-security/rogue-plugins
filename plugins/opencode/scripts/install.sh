@@ -188,7 +188,8 @@ fi
 # Stage beside the destination, then swap, so OpenCode never loads a half-copied bridge.
 mkdir "$NEW" && cp -R "$SOURCE/plugin.json" "$SOURCE/rogue-hook.json" "$SOURCE/rogue-security.js" "$SOURCE/scripts" "$NEW/" || die "Cannot copy the bridge to $NEW"
 # An update keeps a credential file placed in the bridge folder.
-[ ! -f "$ROOT/env" ] || cp -p "$ROOT/env" "$NEW/env" || die "Cannot keep $ROOT/env"
+# The managed copy reads its key only from the system env file, so it keeps no env from a folder it didn't create.
+[ "$MANAGED" = 1 ] || [ ! -f "$ROOT/env" ] || cp -p "$ROOT/env" "$NEW/env" || die "Cannot keep $ROOT/env"
 
 if [ "$MANAGED" = 1 ]; then
   mkdir -p "$NEW/plugin" "$NEW/bin" || die "Cannot create $NEW/plugin"

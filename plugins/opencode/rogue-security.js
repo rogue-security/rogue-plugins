@@ -203,19 +203,23 @@ function core(host) {
       if (typeof args?.server === "string" && args.server) return `mcp__${args.server}__${raw}`
       return `mcp__opencode__${raw.replace("_mcp_", "_")}`
     }
-    servers ??= Promise.resolve()
-      .then(() => host.servers())
-      .catch(() => [])
-    const names = (await servers) ?? []
-    let best
-    for (const name of names) {
-      const prefix = `${sanitize(name)}_`
-      if (raw.startsWith(prefix) && (!best || prefix.length > sanitize(best).length + 1)) best = name
+    const lookup = async () => {
+      servers ??= Promise.resolve()
+        .then(() => host.servers())
+        .catch(() => [])
+      let best
+      for (const name of (await servers) ?? []) {
+        const prefix = `${sanitize(name)}_`
+        if (raw.startsWith(prefix) && (!best || prefix.length > sanitize(best).length + 1)) best = name
+      }
+      return best
     }
-    // A failed or stale lookup is retried once for each new unmatched tool name, not on every call.
+    let best = await lookup()
+    // A stale or failed list is refetched for this call, once per new unmatched tool name, not on every call.
     if (!best && !unmatched.has(raw)) {
       unmatched.add(raw)
       servers = undefined
+      best = await lookup()
     }
     return best ? `mcp__${best}__${raw.slice(sanitize(best).length + 1)}` : raw
   }
