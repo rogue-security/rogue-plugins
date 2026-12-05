@@ -112,7 +112,26 @@ remove_entry() {
 }
 
 # The config loads the plugin; a commented-out entry doesn't.
-registered() { grep -v '^[[:space:]]*//' "$1" 2>/dev/null | grep -qF "$ENTRY"; }
+# JSONC without its comments; strings are copied whole so a "//" inside one survives.
+strip_comments() {
+  awk 'BEGIN { RS = "\001" } {
+    n = length($0); i = 1; out = ""
+    while (i <= n) {
+      c = substr($0, i, 1); two = substr($0, i, 2)
+      if (c == "\"") {
+        j = i + 1
+        while (j <= n && substr($0, j, 1) != "\"") j += (substr($0, j, 1) == "\\") ? 2 : 1
+        out = out substr($0, i, j - i + 1); i = j + 1
+      } else if (two == "//") {
+        while (i <= n && substr($0, i, 1) != "\n") i++
+      } else if (two == "/*") {
+        k = index(substr($0, i + 2), "*/"); i = k ? i + k + 3 : n + 1
+      } else { out = out c; i++ }
+    }
+    printf "%s", out
+  }' "$1"
+}
+registered() { [ -f "$1" ] && strip_comments "$1" 2>/dev/null | grep -qF "$ENTRY"; }
 # The managed copy counts only while it is complete and the managed config still loads it.
 managed_present() { [ -f "$MANAGED_ROOT/plugin/index.js" ] && [ -x "$MANAGED_ROOT/bin/rogue-hook" ] && registered "$(managed_config)"; }
 

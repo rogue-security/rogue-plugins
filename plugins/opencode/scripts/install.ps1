@@ -55,7 +55,9 @@ function Test-AdminOwned {
 function Test-Registered {
     param([string]$Path)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
-    return [bool](@([IO.File]::ReadAllLines($Path)) -notmatch '^\s*//' -match [regex]::Escape($Entry))
+    # Strings are matched first so a "//" inside one survives; comments are dropped.
+    $text = [regex]::Replace([IO.File]::ReadAllText($Path), '"(?:\\.|[^"\\])*"|//[^\n]*|/\*[\s\S]*?\*/', { param($m) if ($m.Value[0] -eq '"') { $m.Value } else { '' } })
+    return $text.Contains($Entry)
 }
 # The managed copy counts only while it is complete, administrators own it, and the managed config still loads it.
 function Test-ManagedPresent {
@@ -137,6 +139,8 @@ function Remove-Tree {
 function Write-Atomic {
     param([string]$Path, [string]$Text)
     $tmp = "$Path.rogue-tmp-$PID"
+    # A leftover file keeps its own ACL through the write and the move; a new one inherits the folder's.
+    Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
     [IO.File]::WriteAllText($tmp, $Text, $Utf8)
     Move-Item -LiteralPath $tmp -Destination $Path -Force
 }

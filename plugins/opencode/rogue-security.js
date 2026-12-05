@@ -52,10 +52,12 @@ function managedInstalled() {
     // A managed rogue-hook this user can't run evaluates nothing, so the per-user copy keeps working.
     const bin = path.join(root, "bin", process.platform === "win32" ? "rogue-hook.exe" : "rogue-hook")
     if (process.platform === "win32" ? !existsSync(bin) : !canRun(bin)) return false
-    // A commented-out entry doesn't load the plugin.
+    // A commented-out entry doesn't load the plugin; strings are matched first so a "//" inside one survives.
     return ["opencode.json", "opencode.jsonc"].some((name) => {
       const file = path.join(MANAGED_DIR, name)
-      return existsSync(file) && /^(?!\s*\/\/).*"\.\/rogue-security\/plugin"/m.test(readFileSync(file, "utf8"))
+      if (!existsSync(file)) return false
+      const text = readFileSync(file, "utf8").replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m) => (m[0] === '"' ? m : ""))
+      return text.includes('"./rogue-security/plugin"')
     })
   } catch {
     return false

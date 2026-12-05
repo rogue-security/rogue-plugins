@@ -96,6 +96,9 @@ printf '{\n  "share": "disabled",\n  "plugin": []\n}\n' > "$MD/opencode.jsonc"
 cp "$MD/opencode.jsonc" "$P/original.jsonc"
 fake_bin "$MD/rogue-security/bin/rogue-hook"
 check "an existing last \"plugin\": [] survives install and uninstall as valid JSON" 'mrun && mrun --uninstall && cmp -s "$P/original.jsonc" "$MD/opencode.jsonc"'
+printf '{\n  "plugin": ["corp"] /* "./rogue-security/plugin" */\n}\n' > "$MD/opencode.jsonc"
+fake_bin "$MD/rogue-security/bin/rogue-hook"
+check "an entry inside a comment is not a registration" 'mrun && grep -q "\"plugin\": \[\"./rogue-security/plugin\", \"corp\"\]" "$MD/opencode.jsonc" && mrun --uninstall'
 # As root this would install the real managed copy, so it runs only for other users.
 check "--managed needs root" '[ "$(id -u)" = 0 ] || { ! bash "$INSTALL" --managed >/dev/null 2>"$H/err" && grep -q "must run as root" "$H/err"; }'
 
