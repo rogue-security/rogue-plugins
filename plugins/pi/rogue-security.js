@@ -203,6 +203,12 @@ export default function rogueSecurity(pi, deps = {}) {
         if (!source) continue;
         const key = messageKey(m);
         if (session.settled.has(key) || session.blocked.has(key)) continue;
+        // A ! command user_bash denied carries Rogue's notice as its output; its command stays hidden even if the
+        // text alone would pass. Hiding a look-alike only hides the sender's own command.
+        if (source === "bash" && String(m.output ?? "").startsWith(`[${BLOCKED}`)) {
+          session.blocked.set(key, "the command was blocked");
+          continue;
+        }
         const reason = await judge(ctx, contextText(m), source, imageCount(m));
         // A cancelled check ends the checks; what is still unjudged is judged again before the next request.
         if (reason === CANCELLED) {
@@ -469,10 +475,21 @@ function gatedSource(m) {
   return null;
 }
 
-// Pi's bashExecutionToText, the part a check needs: the command and its output.
+// Pi's bashExecutionToText (not exported), the exact text the model gets for a ! execution.
 function contextText(m) {
   if (m?.role !== "bashExecution") return messageText(m);
-  return `Ran \`${m.command ?? ""}\`\n${m.output ? `\`\`\`\n${m.output}\n\`\`\`` : "(no output)"}`;
+  let text = `Ran \`${m.command}\`\n${m.output ? `\`\`\`\n${m.output}\n\`\`\`` : "(no output)"}`;
+  if (m.cancelled) text += "\n\n(command cancelled)";
+  else if (m.exitCode !== null && m.exitCode !== undefined && m.exitCode !== 0) text += `\n\nCommand exited with code ${m.exitCode}`;
+  if (m.truncated) {
+    const note = m.fullOutputPath
+      ? `Output truncated. Full output: ${m.fullOutputPath}`
+      : m.fullOutputError
+        ? `Output truncated. Could not save the full output: ${m.fullOutputError}`
+        : "Output truncated";
+    text += `\n\n[${note}]`;
+  }
+  return text;
 }
 
 export function messageText(m) {
