@@ -337,5 +337,5 @@ try {
         catch { Write-Warning "Could not restore ${Root}; the previous bridge is kept in $Old." }
     }
     if ($published) { try { Remove-Tree $Old } catch { Write-Warning "Could not remove ${Old}: $_" } }
-    Remove-Tree $Lock
+    try { Remove-Tree $Lock } catch { Write-Warning "Could not remove ${Lock}; remove it before the next install: $_" }
 }
