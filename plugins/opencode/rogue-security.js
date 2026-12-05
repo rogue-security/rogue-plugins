@@ -166,6 +166,7 @@ function core(host) {
   const unmatched = new Set()
   let servers
 
+  // `resolved` is false when a lookup failed, so the session may not be a root after all.
   async function rootOf(id) {
     let current = id
     for (let i = 0; i < 32 && current; i++) {
@@ -174,25 +175,27 @@ function core(host) {
           parents.set(current, (await host.info(current))?.parentID ?? null)
         } catch (error) {
           log(`session lookup failed: ${error?.message ?? error}`)
-          return current
+          return { root: current, resolved: false }
         }
       }
       const parent = parents.get(current)
-      if (!parent) return current
+      if (!parent) return { root: current, resolved: true }
       current = parent
     }
-    return current
+    return { root: current, resolved: true }
   }
 
   async function send(event, sessionID, fields) {
-    const root = await rootOf(sessionID)
+    const { root, resolved } = await rootOf(sessionID)
     // session.created can come late or not at all (V2 `run`), so the first event of a session starts it.
-    if (!started.has(sessionID) && !["SessionStart", "SubagentStart", "SessionEnd"].includes(event)) {
+    // An unresolved ancestry waits for a later event rather than starting the session under the wrong root.
+    if (resolved && !started.has(sessionID) && !["SessionStart", "SubagentStart", "SessionEnd"].includes(event)) {
       started.add(sessionID)
-      await send(root === sessionID ? "SessionStart" : "SubagentStart", sessionID, {
+      const start = await send(root === sessionID ? "SessionStart" : "SubagentStart", sessionID, {
         ...(root === sessionID ? { source: "startup" } : {}),
         cwd: fields.cwd ?? (await host.cwd(sessionID)) ?? process.cwd(),
       })
+      if (start.killed) return start
     }
     const payload = {
       session_id: root,
@@ -217,9 +220,13 @@ function core(host) {
       return `mcp__opencode__${raw.replace("_mcp_", "_")}`
     }
     const lookup = async () => {
+      // A failed fetch isn't kept, so the next call asks again.
       servers ??= Promise.resolve()
         .then(() => host.servers())
-        .catch(() => [])
+        .catch(() => {
+          servers = undefined
+          return []
+        })
       let best
       for (const name of (await servers) ?? []) {
         const prefix = `${sanitize(name)}_`
@@ -306,7 +313,7 @@ function core(host) {
       const turn = turns.get(sessionID)
       if (!turn || stopped.get(sessionID) === turn.id) return
       stopped.set(sessionID, turn.id)
-      const root = await rootOf(sessionID)
+      const { root } = await rootOf(sessionID)
       const fields = {
         last_assistant_message: [...turn.parts.values()].join("\n"),
         ...(turn.model ? { model: turn.model } : {}),
@@ -320,7 +327,7 @@ function core(host) {
       // A deleted session can no longer be looked up, so one this shim never saw start may be a child: no SessionEnd.
       const known = parentID !== undefined || parents.has(sessionID)
       if (parentID !== undefined) parents.set(sessionID, parentID ?? null)
-      const root = await rootOf(sessionID)
+      const { root } = await rootOf(sessionID)
       if (known && root === sessionID) await send("SessionEnd", sessionID, { reason: "other", cwd })
       for (const map of [parents, contexts, turns, stopped, started]) map.delete(sessionID)
     },
@@ -404,7 +411,7 @@ async function server(input) {
 
     async "experimental.chat.system.transform"(info, output) {
       if (!info?.sessionID || !Array.isArray(output?.system)) return
-      const context = hooks.contexts.get(await hooks.rootOf(info.sessionID))
+      const context = hooks.contexts.get((await hooks.rootOf(info.sessionID)).root)
       if (context) output.system.push(context)
     },
   }
@@ -447,7 +454,7 @@ async function setup(ctx) {
   })
 
   await ctx.session.hook("context", async (event) => {
-    const context = hooks.contexts.get(await hooks.rootOf(event.sessionID))
+    const context = hooks.contexts.get((await hooks.rootOf(event.sessionID)).root)
     if (context && Array.isArray(event.system)) event.system.push({ type: "text", text: context })
   })
 

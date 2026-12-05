@@ -48,6 +48,9 @@ check "a lock left by a killed run is taken over after 10 minutes" 'run && [ ! -
 check "OPENCODE_CONFIG_DIR wins" 'OPENCODE_CONFIG_DIR="$H/oc" run && [ -r "$H/oc/plugins/rogue-security.js" ] && [ -r "$H/oc/rogue-security/plugin.json" ]'
 check "XDG_CONFIG_HOME is used" 'XDG_CONFIG_HOME="$H/xdg" run && [ -r "$H/xdg/opencode/plugins/rogue-security.js" ]'
 check "a relative config folder is refused" '! OPENCODE_CONFIG_DIR=rel run && [ ! -e rel ]'
+echo old > "$ROOT/marker"; chmod 555 "$C/plugins"
+check "a failed shim write puts the previous bridge back" '! run && [ -r "$ROOT/marker" ] && [ -z "$(ls -A "$C" | grep "^\.rogue")" ]'
+chmod 755 "$C/plugins"; rm -f "$ROOT/marker"
 mkdir -p "$C/plugins"; echo "export default {}" > "$C/plugins/mine.js"
 check "uninstall removes only Rogue's files" 'run --uninstall && [ ! -e "$PLUGIN" ] && [ ! -e "$ROOT" ] && [ -r "$C/plugins/mine.js" ] && [ -x "$BIN" ]'
 check "status fails after uninstall" '! run --status'
@@ -55,7 +58,7 @@ check "status fails after uninstall" '! run --status'
 # --managed, unprivileged: a copy of the bundle without the root check and chown.
 M="$P/managed-bundle"; MD="$OPENCODE_TEST_MANAGED_CONFIG_DIR"; MCONF="$MD/opencode.json"
 cp -R "$B" "$M"
-sed -i.bak -e 's|\[ "$(id -u)" = 0 \]|true|' -e 's|chown -R 0:0|true|' -e 's|root_owned "$BIN" \&\& ||' "$M/scripts/install.sh"
+sed -i.bak -e 's|\[ "$(id -u)" = 0 \]|true|' -e 's|chown -R 0:0|true|' -e 's|root_owned "$BIN" \&\& ||' -e 's|! root_owned "$CONFIG"|false|' "$M/scripts/install.sh"
 mrun() { bash "$M/scripts/install.sh" --managed "$@" >"$H/out" 2>"$H/err"; }
 version "$PIN"
 check "managed without a binary of its own: refused, nothing installed" '! mrun && grep -q "Nothing was installed" "$H/err" && [ ! -e "$MD/rogue-security" ] && [ ! -e "$MCONF" ]'
@@ -64,6 +67,9 @@ fake_bin "$MD/rogue-security/bin/rogue-hook"
 check "managed install creates the config and removes the per-user copy" 'mrun && [ "$(tr -d " \n" < "$MCONF")" = "{\"plugin\":[\"./rogue-security/plugin\"]}" ] && [ ! -e "$PLUGIN" ] && [ ! -e "$ROOT" ] && grep -q "Removed the per-user copy" "$H/out"'
 check "managed copy: rogue.managed id, own binary, bridge" 'grep -q "^const ID = \"rogue.managed\"$" "$MD/rogue-security/plugin/index.js" && [ -x "$MD/rogue-security/bin/rogue-hook" ] && [ -r "$MD/rogue-security/scripts/native-bridge.sh" ]'
 check "managed status passes" 'mrun --status'
+chmod g+w "$MD/rogue-security/bin"
+check "managed status refuses a binary other users can replace" '! mrun --status && grep -q "users other than root" "$H/err"'
+chmod g-w "$MD/rogue-security/bin"
 check "per-user install stands down while the managed copy is installed" 'run && grep -q "no per-user copy is installed" "$H/out" && [ ! -e "$PLUGIN" ] && run --status && grep -q "managed OpenCode copy" "$H/out"'
 check "managed uninstall removes the config it created" 'mrun --uninstall && [ ! -e "$MCONF" ] && [ ! -e "$MD/rogue-security" ]'
 

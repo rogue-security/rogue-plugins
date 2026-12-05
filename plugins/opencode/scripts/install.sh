@@ -57,6 +57,8 @@ version_at_least() {
 binary_ok() { local v; v="$(bin_version "$1")"; [ -n "$v" ] && version_at_least "$v" "$PIN"; }
 # Root runs an existing managed binary only when root owns it and no one else can write it.
 root_owned() { [ -n "$(find "$1" -prune -user 0 ! -perm -020 ! -perm -002 2>/dev/null)" ]; }
+# rogue_dir_chain_is_protected: no other user can swap a directory from here up to /.
+. "$SOURCE/scripts/env-file.sh" || die "Missing $SOURCE/scripts/env-file.sh"
 
 # The managed config file: the existing opencode.json or opencode.jsonc, else a new opencode.json.
 managed_config() {
@@ -161,6 +163,8 @@ if [ "$MODE" = --status ]; then
   else
     grep -q '^const ID = "rogue-security"$' "$PLUGIN_FILE" 2>/dev/null || die "Missing or modified $PLUGIN_FILE"
   fi
+  # Root runs the managed binary only when no other user can have replaced it.
+  [ "$MANAGED" = 0 ] || { root_owned "$BIN" && rogue_dir_chain_is_protected "${BIN%/*}"; } || die "$BIN or a folder above it can be changed by users other than root."
   binary_ok "$BIN" || die "$BIN is missing or older than rogue-hook $PIN."
   echo "OpenCode protection installed ($([ "$MANAGED" = 1 ] && echo managed || echo per user), rogue-hook $(bin_version "$BIN")). Start a new OpenCode session."
   exit 0
@@ -185,7 +189,13 @@ NEW="$CONFIG_DIR/.rogue-security.new-$$"
 TMP="$CONFIG_DIR/.rogue-security.tmp-$$"
 OUTCOME="$CONFIG_DIR/.rogue-security.outcome-$$"
 MHOME="$CONFIG_DIR/.rogue-security.home-$$"
-trap 'rm -rf "$NEW" "$NEW.old" "$TMP" "$OUTCOME" "$MHOME" "$LOCK"' EXIT
+# Until the new bridge is published, a failure puts the previous one back.
+PUBLISHED=0
+cleanup() {
+  if [ "$PUBLISHED" = 0 ] && [ -d "$NEW.old" ]; then rm -rf "$ROOT" && mv "$NEW.old" "$ROOT"; fi
+  rm -rf "$NEW" "$NEW.old" "$TMP" "$OUTCOME" "$MHOME" "$LOCK"
+}
+trap cleanup EXIT
 
 if [ "$MODE" = --uninstall ]; then
   if [ "$MANAGED" = 1 ]; then
@@ -215,11 +225,11 @@ if [ "$MANAGED" = 1 ]; then
   sed 's/^const ID = "rogue-security"$/const ID = "rogue.managed"/' "$SOURCE/rogue-security.js" > "$NEW/plugin/index.js"
   grep -q '^const ID = "rogue.managed"$' "$NEW/plugin/index.js" || die "Cannot mark $NEW/plugin/index.js as the managed copy"
   # The managed binary is updated only here, from the pin, and never from the user's home.
-  if root_owned "$BIN" && binary_ok "$BIN"; then cp -p "$BIN" "$NEW/bin/rogue-hook" || die "Cannot keep $BIN"
+  if root_owned "$BIN" && rogue_dir_chain_is_protected "${BIN%/*}" && binary_ok "$BIN"; then cp -p "$BIN" "$NEW/bin/rogue-hook" || die "Cannot keep $BIN"
   else
     # sudo can keep the admin's HOME; the download stages in a root-owned folder instead.
     mkdir -m 700 "$MHOME" || die "Cannot create $MHOME"
-    HOME="$MHOME" ROGUE_NATIVE_BRIDGE_DIR="$NEW/bin" ROGUE_NATIVE_BRIDGE_RETRY=0 ROGUE_NATIVE_BRIDGE_OUTCOME="$OUTCOME" sh "$NEW/scripts/native-bridge-install.sh" "$NEW" </dev/null
+    HOME="$MHOME" ROGUE_NATIVE_BRIDGE_DIR="$NEW/bin" ROGUE_NATIVE_BRIDGE_RETRY=0 ROGUE_NATIVE_BRIDGE_OUTCOME="$OUTCOME" sh "$NEW/scripts/native-bridge-install.sh" "$NEW" "$NEW/bin" </dev/null
   fi
   CHECK="$NEW/bin/rogue-hook"
 else
@@ -241,22 +251,25 @@ fi
 
 if [ "$MANAGED" = 1 ]; then chown -R 0:0 "$NEW" || die "Cannot hand $NEW to root"; else chmod -R go-w "$NEW"; fi
 if [ -d "$ROOT" ]; then mv "$ROOT" "$NEW.old" || die "Cannot replace $ROOT"; fi
-[ ! -e "$ROOT" ] && mv "$NEW" "$ROOT" || { [ -d "$NEW.old" ] && [ ! -e "$ROOT" ] && mv "$NEW.old" "$ROOT"; die "Cannot install $ROOT"; }
+[ ! -e "$ROOT" ] && mv "$NEW" "$ROOT" || die "Cannot install $ROOT"
 
 if [ "$MANAGED" = 1 ]; then
   CONFIG="$(managed_config)"
-  if [ ! -f "$CONFIG" ]; then
+  # A config other users can change is replaced, not merged: its settings would load for every user.
+  if [ ! -f "$CONFIG" ] || ! root_owned "$CONFIG"; then
     printf '{\n  "plugin": [%s]\n}\n' "$ENTRY" > "$TMP" || die "Cannot write $TMP"
   elif ! registered "$CONFIG"; then
     add_entry "$CONFIG" > "$TMP" || die "$CONFIG has no top-level object to add the plugin to. Add $ENTRY to its \"plugin\" list by hand."
   fi
   # OpenCode reads the config as written, so it appears complete, by rename.
   if [ -f "$TMP" ]; then { chmod 644 "$TMP" && mv -f "$TMP" "$CONFIG"; } || die "Cannot write $CONFIG"; fi
+  PUBLISHED=1
   remove_user_copies
   [ -f /etc/rogue/env ] || echo "/etc/rogue/env is missing; the managed hooks stay silent until it holds ROGUE_API_KEY." >&2
   echo "Installed Rogue OpenCode protection for every user ($ROOT, registered in $CONFIG). Start a new OpenCode session."
 else
   mkdir -p "$CONFIG_DIR/plugins" || die "Cannot create $CONFIG_DIR/plugins"
   { cp "$SOURCE/rogue-security.js" "$TMP" && chmod 644 "$TMP" && mv -f "$TMP" "$PLUGIN_FILE"; } || die "Cannot write $PLUGIN_FILE"
+  PUBLISHED=1
   echo "Installed Rogue OpenCode protection in $PLUGIN_FILE (bridge in $ROOT). Start a new OpenCode session."
 fi

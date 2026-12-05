@@ -4,7 +4,7 @@
 # is the standalone rogue-hook.exe; its first self-update moves the install to the launcher layout.
 #
 # ONE COPY IS EDITABLE: scripts/shared/native-bridge-install.ps1 (see sync-shared-scripts.sh).
-param([string]$Root = '')
+param([string]$Root = '', [string]$Dest = '')
 
 $ErrorActionPreference = 'SilentlyContinue'
 $ProgressPreference = 'SilentlyContinue'
@@ -39,7 +39,8 @@ foreach ($f in $files) {
     break
 }
 
-$dir = Get-RogueNativeDir $creds
+# -Dest (the managed install's staging folder) wins over any env file's ROGUE_NATIVE_BRIDGE_DIR.
+$dir = if ($Dest) { $Dest } else { Get-RogueNativeDir $creds }
 $dest = Join-Path $dir (Get-RogueNativeExe)
 if (Test-Path -LiteralPath $dest) { exit 0 }
 

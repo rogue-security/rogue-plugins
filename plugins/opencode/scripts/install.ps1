@@ -51,6 +51,17 @@ function Test-AdminOwned {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
     return (Get-Acl -LiteralPath $Path).GetOwner([Security.Principal.SecurityIdentifier]).Value -in 'S-1-5-32-544', 'S-1-5-18'
 }
+# Administrators or SYSTEM own it and nobody else may write it.
+function Test-AdminOnly {
+    param([string]$Path)
+    if (-not (Test-AdminOwned $Path)) { return $false }
+    $write = [Security.AccessControl.FileSystemRights]'WriteData, AppendData, WriteAttributes, WriteExtendedAttributes, Delete, ChangePermissions, TakeOwnership'
+    return -not @((Get-Acl -LiteralPath $Path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object {
+        $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band $write) -and
+        -not ($_.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
+        $_.IdentityReference.Value -notin 'S-1-5-18', 'S-1-5-32-544'
+    }).Count
+}
 # The config loads the plugin; a commented-out entry doesn't.
 function Test-Registered {
     param([string]$Path)
@@ -184,6 +195,7 @@ if ((Test-Path -LiteralPath $Lock) -and (Get-Item -LiteralPath $Lock -Force).Cre
 New-Item -ItemType Directory -Path $Lock -ErrorAction Stop | Out-Null
 $New = Join-Path $ConfigDir ".rogue-security.new-$PID"
 $Old = "$New.old"
+$published = $false
 $Outcome = Join-Path $ConfigDir ".rogue-security.outcome-$PID"
 try {
     if ($Uninstall) {
@@ -225,8 +237,7 @@ try {
         if (Test-Path -LiteralPath $Bin -PathType Leaf) { Copy-Item -LiteralPath $Bin -Destination $kept }
         if ((Test-Path -LiteralPath $kept) -and ((Get-FileHash -Algorithm SHA256 -LiteralPath $kept).Hash.ToLowerInvariant() -notin $pins)) { Remove-Item -LiteralPath $kept -Force }
         if (-not (Test-Path -LiteralPath $kept)) {
-            $env:ROGUE_NATIVE_BRIDGE_DIR = Join-Path $New 'bin'
-            & powershell -NoProfile -ExecutionPolicy Bypass -File $installer -Root $New
+            & powershell -NoProfile -ExecutionPolicy Bypass -File $installer -Root $New -Dest (Join-Path $New 'bin')
             if (Test-Path -LiteralPath $kept) {
                 # Moved in from a profile folder, it keeps that folder's ACL, which can lock users out of running it.
                 # It takes this folder's ACL and is checked again here, where only administrators write.
@@ -256,17 +267,13 @@ try {
     }
 
     if (Test-Path -LiteralPath $Root) { Move-Item -LiteralPath $Root -Destination $Old }
-    try { Move-Item -LiteralPath $New -Destination $Root }
-    catch {
-        if ((Test-Path -LiteralPath $Old) -and -not (Test-Path -LiteralPath $Root)) { Move-Item -LiteralPath $Old -Destination $Root }
-        throw
-    }
+    Move-Item -LiteralPath $New -Destination $Root
 
     if ($Managed) {
         $config = Get-ManagedConfig
-        # A config a user created before the install is replaced, not merged: its other plugins would run for every
-        # user under an administrators' file.
-        if (-not (Test-AdminOwned $config)) { Write-Atomic $config "{`n  `"plugin`": [$Entry]`n}`n" }
+        # A config a user created or may write is replaced, not merged: its other plugins would run for every user
+        # under an administrators' file.
+        if (-not (Test-AdminOnly $config)) { Write-Atomic $config "{`n  `"plugin`": [$Entry]`n}`n" }
         else {
             $text = [IO.File]::ReadAllText($config)
             if (-not (Test-Registered $config)) {
@@ -285,14 +292,21 @@ try {
             }
         }
         if (-not (Test-Path -LiteralPath (Join-Path $env:ProgramData 'rogue\env'))) { Write-Warning "$(Join-Path $env:ProgramData 'rogue\env') is missing; the managed hooks stay silent until it holds ROGUE_API_KEY." }
+        $published = $true
         Write-Output "Installed Rogue OpenCode protection for every user ($Root, registered in $config). Start a new OpenCode session."
     } else {
         New-Item -ItemType Directory -Force -Path (Split-Path $UserPlugin) | Out-Null
         Write-Atomic $UserPlugin ([IO.File]::ReadAllText((Join-Path $Source 'rogue-security.js')))
+        $published = $true
         Write-Output "Installed Rogue OpenCode protection in $UserPlugin (bridge in $Root). Start a new OpenCode session."
     }
 } finally {
     foreach ($path in $New, $Outcome) { Remove-Tree $path }
-    if (Test-Path -LiteralPath $Root) { Remove-Tree $Old }
+    # Until the new bridge is published, a failure puts the previous one back.
+    if (-not $published -and (Test-Path -LiteralPath $Old)) {
+        Remove-Tree $Root
+        Move-Item -LiteralPath $Old -Destination $Root
+    }
+    Remove-Tree $Old
     Remove-Tree $Lock
 }

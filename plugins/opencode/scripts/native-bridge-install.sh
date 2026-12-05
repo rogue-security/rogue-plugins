@@ -37,7 +37,8 @@ if [ -r "$ROOT/scripts/env-file.sh" ]; then
 fi
 VERSION="$(rogue_native_pinned_version "$ROOT")"
 [ -n "$VERSION" ] || exit 0
-DIR="$(rogue_native_dir)"
+# A second argument (the managed install's staging folder) wins over any env file's ROGUE_NATIVE_BRIDGE_DIR.
+DIR="${2:-$(rogue_native_dir)}"
 DEST="$DIR/rogue-hook"
 [ -e "$DEST" ] && exit 0
 

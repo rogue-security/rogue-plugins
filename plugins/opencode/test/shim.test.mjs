@@ -310,6 +310,34 @@ describe("V2 setup hooks", () => {
     cleanup()
   })
 
+  test("a kill from the inferred session start stops the first prompt", async () => {
+    const { mod } = await load()
+    const { ctx, hooks } = v2Context()
+    const cleanup = await mod.setup(ctx)
+    rules({ SessionStart: { continue: false, stopReason: "killed" } })
+    await assert.rejects(hooks["session.prompt"]({ sessionID: "s1", prompt: { text: "hi" } }))
+    assert.deepEqual(calls().map((c) => c.event), ["SessionStart"])
+    cleanup()
+  })
+
+  test("a failed MCP server list is fetched again on the next call", async () => {
+    const { mod } = await load()
+    const { ctx, hooks } = v2Context({}, ["gh"])
+    const list = ctx.mcp.list
+    let down = true
+    ctx.mcp.list = async () => {
+      if (down) throw new Error("not ready")
+      return list()
+    }
+    const cleanup = await mod.setup(ctx)
+    await hooks["tool.execute.before"]({ tool: "gh_list", sessionID: "s1", id: "c1", input: {} })
+    down = false
+    await hooks["tool.execute.before"]({ tool: "gh_list", sessionID: "s1", id: "c2", input: {} })
+    const pre = calls().filter((c) => c.event === "PreToolUse").map((c) => c.payload.tool_name)
+    assert.deepEqual(pre, ["gh_list", "mcp__gh__list"])
+    cleanup()
+  })
+
   test("tool calls map, and a blocked result or error is replaced", async () => {
     const { mod } = await load()
     const { ctx, hooks } = v2Context({}, ["gh"])
