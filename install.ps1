@@ -53,6 +53,14 @@
     Install only for Muse Code.
 .PARAMETER GrokBuild
     Install only for the Grok CLI (Grok Build TUI, grok).
+.PARAMETER OpenCode
+    Install only for OpenCode (opencode and opencode2).
+.PARAMETER Managed
+    With -OpenCode, as an administrator: install the OpenCode plugin into its managed config for every user.
+.PARAMETER Status
+    With -OpenCode: check the OpenCode protection instead of installing it.
+.PARAMETER Uninstall
+    With -OpenCode: remove the OpenCode protection.
 #>
 [CmdletBinding()]
 param(
@@ -71,7 +79,11 @@ param(
     [switch]$Kiro,
     [switch]$Muse,
     [switch]$Cortex,
-    [switch]$GrokBuild
+    [switch]$GrokBuild,
+    [switch]$OpenCode,
+    [switch]$Managed,
+    [switch]$Status,
+    [switch]$Uninstall
 )
 
 $ErrorActionPreference = 'Stop'
@@ -478,6 +490,7 @@ function Register-ApiKey {
         elseif ($hasMuse)    { $scFamily = 'muse';    $scAgent = 'muse_code' }
         elseif ($hasCortex)  { $scFamily = 'cortex'; $scAgent = if (Test-CortexCliInstalled) { 'cortex_code_cli' } else { 'cortex_code_desktop' } }
         elseif ($hasGrokBuild) { $scFamily = 'grok_build'; $scAgent = 'grok_build_cli' }
+        elseif ($hasOpenCode) { $scFamily = 'opencode'; $scAgent = 'opencode' }
         $body = @{ agent_family = $scFamily; agent = $scAgent; host = $hostName; actor_email = $ActorEmail } | ConvertTo-Json -Compress
         $bytes = [System.Text.Encoding]::UTF8.GetBytes($body)
         $resp = Invoke-WebRequest -Uri "$($Url.TrimEnd('/'))/api/v1/hooks/status" -Method Post `
@@ -630,6 +643,17 @@ function Test-CortexCliInstalled {
     return $false
 }
 
+# V1 ships `opencode`, V2 `opencode2`; the config folder marks a desktop-only install.
+# Same signals as the endpoint's Fleet detection: the CLIs, OpenCode's install dir, the config folder or the Desktop app.
+function Test-OpenCodeInstalled {
+    if ((Get-Command opencode -ErrorAction SilentlyContinue) -or (Get-Command opencode2 -ErrorAction SilentlyContinue)) { return $true }
+    $config = if ($env:OPENCODE_CONFIG_DIR) { $env:OPENCODE_CONFIG_DIR } elseif ($env:XDG_CONFIG_HOME) { Join-Path $env:XDG_CONFIG_HOME 'opencode' } else { Join-Path $env:USERPROFILE '.config\opencode' }
+    $local = Join-Path $env:USERPROFILE 'AppData\Local'
+    foreach ($path in (Join-Path $env:USERPROFILE '.opencode\bin\opencode.exe'), (Join-Path $env:USERPROFILE '.opencode\bin\opencode2.exe')) { if (Test-Path -LiteralPath $path -PathType Leaf) { return $true } }
+    foreach ($path in $config, (Join-Path $local 'OpenCode'), (Join-Path $local 'Programs\OpenCode')) { if (Test-Path -LiteralPath $path -PathType Container) { return $true } }
+    return $false
+}
+
 # Other tools ship a `grok`, so one on PATH counts only in a .grok folder or WinGet's xAI.GrokBuild package.
 function Test-GrokBuildInstalled {
     $grokDir = if ($env:GROK_HOME) { $env:GROK_HOME } else { Join-Path $env:USERPROFILE '.grok' }
@@ -655,7 +679,39 @@ function Install-GeminiExtension {
 
 # Test seam: load only the functions above (tests/test_install_kiro_ps1.ps1,
 # tests/test_install_env_ps1.ps1, tests/test_install_gemini_ps1.ps1).
+# Downloads the OpenCode plugin release and runs its own installer with these switches.
+function Invoke-OpenCodeInstaller {
+    param([string[]]$Arguments)
+    # Windows PowerShell 5.1 may still default to TLS 1.0, which GitHub refuses; this also runs before the main TLS setup.
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $asset = 'rogue-plugin-opencode.tar.gz'
+    $url = if ($env:ROGUE_PLUGIN_VERSION) { "https://github.com/$PluginRepo/releases/download/$($env:ROGUE_PLUGIN_VERSION)/$asset" } else { "https://github.com/$PluginRepo/releases/latest/download/$asset" }
+    $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("rogue-opencode-" + [System.IO.Path]::GetRandomFileName())
+    New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+    try {
+        Log "Downloading plugin $asset"
+        $tarball = Join-Path $tmp 'p.tar.gz'
+        Invoke-WebRequest -Uri $url -OutFile $tarball -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
+        & tar -xzf $tarball -C $tmp
+        if ($LASTEXITCODE -ne 0) { throw "Could not extract the OpenCode plugin tarball (is 'tar' available?)." }
+        & powershell -NoProfile -ExecutionPolicy Bypass -File ([System.IO.Path]::Combine($tmp, 'rogue-plugin-opencode', 'scripts', 'install.ps1')) @Arguments
+        if ($LASTEXITCODE -ne 0) { throw 'the OpenCode hook installer failed' }
+    } finally {
+        Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+    }
+}
+
 if ($env:ROGUE_INSTALL_LIB_ONLY) { return }
+
+# Managed install, status and uninstall go straight to the OpenCode installer: no key, no other agents.
+if ($Managed -or $Status -or $Uninstall) {
+    $others = 'Claude', 'Codex', 'Cursor', 'Gemini', 'Copilot', 'Antigravity', 'Kiro', 'Muse', 'Cortex', 'GrokBuild' | Where-Object { Get-Variable $_ -ValueOnly }
+    if (-not $OpenCode -or $others) { Die '-Managed, -Status and -Uninstall work with -OpenCode only.' }
+    if ($Status -and $Uninstall) { Die 'Use -Status or -Uninstall, not both.' }
+    try { Invoke-OpenCodeInstaller @(@('-Managed', '-Status', '-Uninstall') | Where-Object { (Get-Variable $_.TrimStart('-') -ValueOnly) }) }
+    catch { Die "OpenCode: $($_.Exception.Message)" }
+    exit 0
+}
 
 try {
     [Net.ServicePointManager]::SecurityProtocol = `
@@ -671,7 +727,7 @@ Write-Host "Rogue Security (Windows)" -ForegroundColor Cyan
 # agent still needs its binary; Cursor is a plain file copy, so it installs regardless.
 # Antigravity has no `antigravity` binary on PATH — detect the `agy` CLI or its data
 # dirs under %USERPROFILE%\.gemini (IDE and/or manual-CLI installs).
-$explicit = $Claude -or $Codex -or $Cursor -or $Gemini -or $Copilot -or $Antigravity -or $Kiro -or $Muse -or $Cortex -or $GrokBuild
+$explicit = $Claude -or $Codex -or $Cursor -or $Gemini -or $Copilot -or $Antigravity -or $Kiro -or $Muse -or $Cortex -or $GrokBuild -or $OpenCode
 if ($explicit) {
     $hasClaude      = [bool]$Claude
     $hasCodex       = [bool]$Codex
@@ -683,6 +739,8 @@ if ($explicit) {
     $hasMuse        = [bool]$Muse
     $hasCortex      = [bool]$Cortex
     $hasGrokBuild   = [bool]$GrokBuild
+    $hasOpenCode    = [bool]$OpenCode
+    if ($hasOpenCode -and -not (Test-OpenCodeInstalled)) { Die "-OpenCode requested but no OpenCode install was detected (looked for: opencode or opencode2 on PATH, %USERPROFILE%\.config\opencode). Install OpenCode (https://opencode.ai) first." }
     if ($hasGrokBuild -and -not (Test-GrokBuildInstalled)) { Die "-GrokBuild requested but no Grok CLI install was detected (looked for: GROK_HOME or %USERPROFILE%\.grok, grok on PATH). Install the Grok CLI first." }
     if ($hasCortex -and -not (Test-CortexInstalled)) { Die "-Cortex requested but no Cortex Code install was detected. Start Cortex Code once, then retry." }
     if ($hasClaude -and -not (Get-Command claude -ErrorAction SilentlyContinue)) {
@@ -717,8 +775,9 @@ if ($explicit) {
     $hasMuse        = [bool](Get-Command muse -ErrorAction SilentlyContinue)
     $hasCortex      = Test-CortexInstalled
     $hasGrokBuild   = Test-GrokBuildInstalled
-    if (-not ($hasClaude -or $hasCodex -or $hasCursor -or $hasGemini -or $hasCopilot -or $hasAntigravity -or $hasKiro -or $hasMuse -or $hasCortex -or $hasGrokBuild)) {
-        Die "No supported coding agent found (looked for: claude, codex, cursor, gemini, copilot, antigravity, kiro, muse, cortex, grok). Install Claude Code (https://claude.com/code), OpenAI Codex, Cursor (https://cursor.com), Gemini CLI (https://geminicli.com), GitHub Copilot CLI (https://github.com/github/copilot-cli), Google Antigravity, Kiro (https://kiro.dev), or Muse Code first."
+    $hasOpenCode    = Test-OpenCodeInstalled
+    if (-not ($hasClaude -or $hasCodex -or $hasCursor -or $hasGemini -or $hasCopilot -or $hasAntigravity -or $hasKiro -or $hasMuse -or $hasCortex -or $hasGrokBuild -or $hasOpenCode)) {
+        Die "No supported coding agent found (looked for: claude, codex, cursor, gemini, copilot, antigravity, kiro, muse, cortex, grok, opencode). Install Claude Code (https://claude.com/code), OpenAI Codex, Cursor (https://cursor.com), Gemini CLI (https://geminicli.com), GitHub Copilot CLI (https://github.com/github/copilot-cli), Google Antigravity, Kiro (https://kiro.dev), Muse Code, or OpenCode (https://opencode.ai) first."
     }
 }
 # Claude shells out to git to clone the marketplace; git is required only for it.
@@ -1047,6 +1106,19 @@ if ($hasGrokBuild) {
         Warn2 "Grok CLI hooks not installed ($($_.Exception.Message)). If the asset isn't published yet, re-run the installer once it is."
     } finally {
         Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+    }
+}
+
+# OpenCode loads %USERPROFILE%\.config\opencode\plugins\rogue-security.js; its installer writes it and needs rogue-hook.
+if ($hasOpenCode) {
+    Write-Host ""
+    Write-Host "Rogue Security - OpenCode" -ForegroundColor Cyan
+    try {
+        Invoke-OpenCodeInstaller @()
+        Ok 'OpenCode hooks installed'
+    } catch {
+        if ($OpenCode) { throw }
+        Warn2 "OpenCode hooks not installed ($($_.Exception.Message)). If the asset isn't published yet, re-run the installer once it is."
     }
 }
 

@@ -96,6 +96,12 @@ jobs:
           pwsh -NoProfile -File tests/test_muse_ps1.ps1
           pwsh -NoProfile -File tests/test_cortex_ps1.ps1
           pwsh -NoProfile -File tests/test_grok_build_ps1.ps1
+          pwsh -NoProfile -File tests/test_opencode_ps1.ps1
+
+      - name: OpenCode shim and installer tests
+        run: |
+          node --test plugins/opencode/test/*.test.mjs
+          bash tests/test_opencode_sh.sh
 
       - name: Shell unit tests
         # Mostly the dependency-free ones, plus the Cursor dispatcher end-to-end
@@ -460,6 +466,8 @@ jobs:
           powershell -NoProfile -File tests/test_cortex_ps1.ps1
           if ($LASTEXITCODE -ne 0) { exit 1 }
           powershell -NoProfile -File tests/test_grok_build_ps1.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          powershell -NoProfile -File tests/test_opencode_ps1.ps1
           if ($LASTEXITCODE -ne 0) { exit 1 }
           powershell -NoProfile -File tests/test_muse_ps1.ps1
           if ($LASTEXITCODE -ne 0) { exit 1 }
