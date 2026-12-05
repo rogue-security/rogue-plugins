@@ -172,8 +172,6 @@ fi
 
 if [ "$MANAGED" = 1 ]; then
   [ "$(id -u)" = 0 ] || die "--managed must run as root."
-  # Every user loads this folder's config, so no other user may be able to swap it or a folder above it.
-  [ ! -d "$CONFIG_DIR" ] || rogue_dir_chain_is_protected "$CONFIG_DIR" || die "$CONFIG_DIR or a folder above it can be changed by users other than root."
   # Every user's OpenCode reads the managed config and runs the binary, whatever root's umask.
   umask 022
 elif [ "$MODE" = install ] && managed_present; then
@@ -182,6 +180,8 @@ elif [ "$MODE" = install ] && managed_present; then
 fi
 
 mkdir -p "$CONFIG_DIR" || die "Cannot create $CONFIG_DIR"
+# Every user loads the managed folder's config, so no other user may add files to it or swap it or a folder above it.
+[ "$MANAGED" = 0 ] || { root_owned "$CONFIG_DIR" && rogue_dir_chain_is_protected "$CONFIG_DIR"; } || die "$CONFIG_DIR or a folder above it can be changed by users other than root."
 # One installer at a time, so a concurrent run cannot lose the bridge's env file.
 LOCK="$CONFIG_DIR/.rogue-security.lock"
 # A lock left by a killed run is taken over after 10 minutes, so Fleet retries and updates are not stuck behind it.

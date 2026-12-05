@@ -58,7 +58,7 @@ check "status fails after uninstall" '! run --status'
 # --managed, unprivileged: a copy of the bundle without the root check and chown.
 M="$P/managed-bundle"; MD="$OPENCODE_TEST_MANAGED_CONFIG_DIR"; MCONF="$MD/opencode.json"
 cp -R "$B" "$M"
-sed -i.bak -e 's|\[ "$(id -u)" = 0 \]|true|' -e 's|chown -R 0:0|true|' -e 's|root_owned "$BIN" \&\& ||' -e 's|! root_owned "$CONFIG"|false|' "$M/scripts/install.sh"
+sed -i.bak -e 's|\[ "$(id -u)" = 0 \]|true|' -e 's|chown -R 0:0|true|' -e 's|root_owned "$BIN" \&\& ||' -e 's|root_owned "$CONFIG_DIR" \&\& ||' -e 's|! root_owned "$CONFIG"|false|' "$M/scripts/install.sh"
 mrun() { bash "$M/scripts/install.sh" --managed "$@" >"$H/out" 2>"$H/err"; }
 version "$PIN"
 check "managed without a binary of its own: refused, nothing installed" '! mrun && grep -q "Nothing was installed" "$H/err" && [ ! -e "$MD/rogue-security" ] && [ ! -e "$MCONF" ]'
