@@ -46,17 +46,32 @@ function Test-Binary {
     for ($i = 0; $i -lt 3; $i++) { if ($a[$i] -gt $b[$i]) { return $true }; if ($a[$i] -lt $b[$i]) { return $false } }
     return $true
 }
-# A user can plant a binary in ProgramData before the first managed install, so administrators run only one they own.
 function Test-AdminOwned {
     param([string]$Path)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
     return (Get-Acl -LiteralPath $Path).GetOwner([Security.Principal.SecurityIdentifier]).Value -in 'S-1-5-32-544', 'S-1-5-18'
 }
-# The managed copy counts only while the managed config still loads it and administrators own its plugin.
+# The config loads the plugin; a commented-out entry doesn't.
+function Test-Registered {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    return [bool](@([IO.File]::ReadAllLines($Path)) -notmatch '^\s*//' -match [regex]::Escape($Entry))
+}
+# The managed copy counts only while it is complete, administrators own it, and the managed config still loads it.
 function Test-ManagedPresent {
-    $index = Join-Path $ManagedRoot 'plugin\index.js'
-    $config = Get-ManagedConfig
-    return (Test-AdminOwned $index) -and (Test-Path -LiteralPath $config) -and [IO.File]::ReadAllText($config).Contains($Entry)
+    return (Test-AdminOwned (Join-Path $ManagedRoot 'plugin\index.js')) -and (Test-AdminOwned (Join-Path $ManagedRoot 'bin\rogue-hook.exe')) -and (Test-Registered (Get-ManagedConfig))
+}
+# Owner Administrators, and a fresh ACL that inherits nothing: no grant a user added before the install survives.
+function Protect-AdminOnly {
+    param([string]$Path)
+    if ((Get-Item -LiteralPath $Path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$Path is a link. Remove it and run the installer again." }
+    $acl = New-Object Security.AccessControl.DirectorySecurity
+    $acl.SetOwner([Security.Principal.SecurityIdentifier]'S-1-5-32-544')
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($rule in @('S-1-5-18', 'FullControl'), @('S-1-5-32-544', 'FullControl'), @('S-1-5-32-545', 'ReadAndExecute')) {
+        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule ([Security.Principal.SecurityIdentifier]$rule[0]), $rule[1], 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+    }
+    Set-Acl -LiteralPath $Path -AclObject $acl
 }
 function Get-ManagedConfig {
     foreach ($name in 'opencode.json', 'opencode.jsonc') {
@@ -126,7 +141,7 @@ if ($Status) {
         $index = Join-Path $Root 'plugin\index.js'
         if (-not ((Test-Path -LiteralPath $index) -and (Select-String -LiteralPath $index -Pattern '^const ID = "rogue.managed"$' -Quiet))) { throw "Missing or modified $index" }
         $config = Get-ManagedConfig
-        if (-not ((Test-Path -LiteralPath $config) -and [IO.File]::ReadAllText($config).Contains($Entry))) { throw "$config does not load $Entry" }
+        if (-not (Test-Registered $config)) { throw "$config does not load $Entry" }
     } elseif (-not ((Test-Path -LiteralPath $UserPlugin) -and (Select-String -LiteralPath $UserPlugin -Pattern '^const ID = "rogue-security"$' -Quiet))) {
         throw "Missing or modified $UserPlugin"
     }
@@ -145,13 +160,9 @@ if ($Managed) {
 }
 
 New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
-if ($Managed) {
-    # Users can create folders in ProgramData; one made before this install must not stay theirs.
-    # Only the folder itself: a file a user planted inside keeps its owner, so Test-AdminOwned still refuses it.
-    & icacls $ConfigDir /setowner '*S-1-5-32-544' | Out-Null
-    & icacls $ConfigDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "Cannot restrict $ConfigDir to administrators" }
-}
+# Users can create folders in ProgramData; one made before this install must not stay theirs. Rogue's own files are
+# all written fresh below, so nothing a user planted inside is reused.
+if ($Managed) { Protect-AdminOnly $ConfigDir }
 # One installer at a time, so a concurrent run cannot lose the bridge's env file.
 $Lock = Join-Path $ConfigDir '.rogue-security.lock'
 New-Item -ItemType Directory -Path $Lock -ErrorAction Stop | Out-Null
@@ -175,11 +186,8 @@ try {
 
     # Stage beside the destination, then swap, so OpenCode never loads a half-copied bridge.
     New-Item -ItemType Directory -Path $New | Out-Null
-    if ($Managed) {
-        # Administrators and SYSTEM write it; users only read and run it. Everything inside inherits this.
-        & icacls $New /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "Cannot restrict $New to administrators" }
-    }
+    # Administrators and SYSTEM write it; users only read and run it. Everything inside inherits this.
+    if ($Managed) { Protect-AdminOnly $New }
     foreach ($item in 'plugin.json', 'rogue-hook.json', 'rogue-security.js', 'scripts') { Copy-Item -LiteralPath (Join-Path $Source $item) -Destination $New -Recurse -Force }
     # An update keeps a credential file placed in the bridge folder.
     if (Test-Path -LiteralPath (Join-Path $Root 'env')) { Copy-Item -LiteralPath (Join-Path $Root 'env') -Destination $New }
@@ -192,9 +200,13 @@ try {
         $code = [IO.File]::ReadAllText((Join-Path $Source 'rogue-security.js')) -replace '(?m)^const ID = "rogue-security"$', 'const ID = "rogue.managed"'
         if ($code -notmatch '(?m)^const ID = "rogue.managed"$') { throw 'Cannot mark the plugin as the managed copy' }
         [IO.File]::WriteAllText([IO.Path]::Combine($New, 'plugin', 'index.js'), $code, $Utf8)
-        # The managed binary is updated only here, from the pin, and never from a user's home.
-        if ((Test-AdminOwned $Bin) -and (Test-Binary $Bin)) { Copy-Item -LiteralPath $Bin -Destination (Join-Path $New 'bin') }
-        else {
+        # The managed binary is updated only here, from the pin. The one already in place is kept only when its
+        # copy, checked inside the admin-only folder, matches a pinned sha256.
+        $kept = Join-Path $New 'bin\rogue-hook.exe'
+        $pins = [regex]::Matches([IO.File]::ReadAllText((Join-Path $Source 'rogue-hook.json')), '"windows-[a-z0-9]+"\s*:\s*"([0-9a-f]{64})"') | ForEach-Object { $_.Groups[1].Value }
+        if (Test-Path -LiteralPath $Bin -PathType Leaf) { Copy-Item -LiteralPath $Bin -Destination $kept }
+        if ((Test-Path -LiteralPath $kept) -and ((Get-FileHash -Algorithm SHA256 -LiteralPath $kept).Hash.ToLowerInvariant() -notin $pins)) { Remove-Item -LiteralPath $kept -Force }
+        if (-not (Test-Path -LiteralPath $kept)) {
             $env:ROGUE_NATIVE_BRIDGE_DIR = Join-Path $New 'bin'
             & powershell -NoProfile -ExecutionPolicy Bypass -File $installer -Root $New
         }
@@ -229,11 +241,12 @@ try {
         if (-not (Test-Path -LiteralPath $config)) { Write-Atomic $config "{`n  `"plugin`": [$Entry]`n}`n" }
         else {
             $text = [IO.File]::ReadAllText($config)
-            if (-not $text.Contains($Entry)) {
-                $merged = Add-Entry $text
-                if ($null -eq $merged) { throw "$config has no top-level object to add the plugin to. Add $Entry to its `"plugin`" list by hand." }
-                Write-Atomic $config $merged
+            if (-not (Test-Registered $config)) {
+                $text = Add-Entry $text
+                if ($null -eq $text) { throw "$config has no top-level object to add the plugin to. Add $Entry to its `"plugin`" list by hand." }
             }
+            # Rewritten even when unchanged, so a file a user created before the install becomes administrators'.
+            Write-Atomic $config $text
         }
         if (Test-Path -LiteralPath $UserPlugin) {
             if (Select-String -LiteralPath $UserPlugin -Pattern '^const ID = "rogue-security"$' -Quiet) {

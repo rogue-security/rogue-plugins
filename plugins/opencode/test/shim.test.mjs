@@ -185,7 +185,7 @@ describe("V1 server hooks", () => {
       /b is protected/,
     )
     const pre = calls().filter((c) => c.event === "PreToolUse").map((c) => c.payload)
-    assert.deepEqual(pre.map((p) => p.tool_input.file_path), [path.join(PROJECT, "a.txt"), path.join(PROJECT, "b.txt")])
+    assert.deepEqual(pre.map((p) => p.tool_input.file_path).sort(), ["a.txt", "b.txt", "c.txt"].map((f) => path.join(PROJECT, f)))
     assert.equal(pre[0].tool_name, "Edit")
     assert.equal(pre[0].tool_input.command, patchText)
   })
@@ -245,6 +245,8 @@ describe("V1 server hooks", () => {
     await hooks["experimental.chat.system.transform"]({ sessionID: "s1" }, system)
     assert.deepEqual(system.system, ["Follow policy P."])
     await ev("session.deleted", { info: { id: "s1", directory: PROJECT } })
+    // An old conversation this process never saw start ends nothing.
+    await ev("session.deleted", { info: { id: "old", directory: PROJECT } })
     assert.deepEqual(calls().map((c) => c.event), ["SessionStart", "Stop", "SessionEnd"])
     assert.deepEqual(calls()[1].payload, {
       session_id: "s1",
@@ -369,13 +371,19 @@ describe("V2 setup hooks", () => {
 })
 
 describe("per-user copy beside a managed one", () => {
-  test("stands down only while the managed copy is registered", async () => {
+  test("stands down only while the managed copy is complete and registered", async () => {
     mkdirSync(path.join(MANAGED_DIR, "rogue-security", "plugin"), { recursive: true })
+    mkdirSync(path.join(MANAGED_DIR, "rogue-security", "bin"), { recursive: true })
     writeFileSync(path.join(MANAGED_DIR, "rogue-security", "plugin", "index.js"), "")
     try {
       const { mod } = await load()
-      assert.ok(Object.keys(await mod.server(v1Input().input)).length > 0, "an unregistered managed copy does not count")
+      const active = async () => Object.keys(await mod.server(v1Input().input)).length > 0
+      assert.ok(await active(), "an unregistered managed copy does not count")
+      writeFileSync(path.join(MANAGED_DIR, "opencode.jsonc"), '{\n  // "plugin": ["./rogue-security/plugin"]\n}')
+      assert.ok(await active(), "a commented-out entry does not count")
       writeFileSync(path.join(MANAGED_DIR, "opencode.jsonc"), '{ "plugin": ["./rogue-security/plugin"] }')
+      assert.ok(await active(), "a managed copy without its binary does not count")
+      writeFileSync(path.join(MANAGED_DIR, "rogue-security", "bin", process.platform === "win32" ? "rogue-hook.exe" : "rogue-hook"), "")
       assert.deepEqual(await mod.server(v1Input().input), {})
       const { ctx, hooks } = v2Context()
       await mod.setup(ctx)

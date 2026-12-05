@@ -111,8 +111,10 @@ remove_entry() {
   }' "$1"
 }
 
-# The managed copy counts only while the managed config still loads it.
-managed_present() { [ -f "$MANAGED_ROOT/plugin/index.js" ] && grep -qF "$ENTRY" "$(managed_config)" 2>/dev/null; }
+# The config loads the plugin; a commented-out entry doesn't.
+registered() { grep -v '^[[:space:]]*//' "$1" 2>/dev/null | grep -qF "$ENTRY"; }
+# The managed copy counts only while it is complete and the managed config still loads it.
+managed_present() { [ -f "$MANAGED_ROOT/plugin/index.js" ] && [ -x "$MANAGED_ROOT/bin/rogue-hook" ] && registered "$(managed_config)"; }
 
 # Per-user copies under every home this root can see, unless a path component is a link. Tests: $HOME only.
 remove_user_copies() {
@@ -136,7 +138,7 @@ if [ "$MODE" = --status ]; then
   [ -r "$ROOT/plugin.json" ] || die "Missing $ROOT/plugin.json"
   if [ "$MANAGED" = 1 ]; then
     grep -q '^const ID = "rogue.managed"$' "$ROOT/plugin/index.js" 2>/dev/null || die "Missing or modified $ROOT/plugin/index.js"
-    grep -qF "$ENTRY" "$(managed_config)" 2>/dev/null || die "$(managed_config) does not load $ENTRY"
+    registered "$(managed_config)" || die "$(managed_config) does not load $ENTRY"
   else
     grep -q '^const ID = "rogue-security"$' "$PLUGIN_FILE" 2>/dev/null || die "Missing or modified $PLUGIN_FILE"
   fi
@@ -223,7 +225,7 @@ if [ "$MANAGED" = 1 ]; then
   CONFIG="$(managed_config)"
   if [ ! -f "$CONFIG" ]; then
     printf '{\n  "plugin": [%s]\n}\n' "$ENTRY" > "$TMP" || die "Cannot write $TMP"
-  elif ! grep -qF "$ENTRY" "$CONFIG"; then
+  elif ! registered "$CONFIG"; then
     add_entry "$CONFIG" > "$TMP" || die "$CONFIG has no top-level object to add the plugin to. Add $ENTRY to its \"plugin\" list by hand."
   fi
   # OpenCode reads the config as written, so it appears complete, by rename.

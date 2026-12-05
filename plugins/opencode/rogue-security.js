@@ -41,13 +41,16 @@ const MANAGED_DIR =
       ? path.join(process.env.ProgramData || "C:\\ProgramData", "opencode")
       : "/etc/opencode")
 
-// A per-user copy stands down where the managed copy is installed and registered, so each event is evaluated once.
+// A per-user copy stands down where the managed copy is complete and registered, so each event is evaluated once.
 function managedInstalled() {
   try {
-    if (!existsSync(path.join(MANAGED_DIR, "rogue-security", "plugin", "index.js"))) return false
+    const root = path.join(MANAGED_DIR, "rogue-security")
+    if (!existsSync(path.join(root, "plugin", "index.js"))) return false
+    if (!existsSync(path.join(root, "bin", process.platform === "win32" ? "rogue-hook.exe" : "rogue-hook"))) return false
+    // A commented-out entry doesn't load the plugin.
     return ["opencode.json", "opencode.jsonc"].some((name) => {
       const file = path.join(MANAGED_DIR, name)
-      return existsSync(file) && readFileSync(file, "utf8").includes('"./rogue-security/plugin"')
+      return existsSync(file) && /^(?!\s*\/\/).*"\.\/rogue-security\/plugin"/m.test(readFileSync(file, "utf8"))
     })
   } catch {
     return false
@@ -236,17 +239,16 @@ function core(host) {
       return send("UserPromptSubmit", sessionID, { prompt: text, cwd: (await host.cwd(sessionID)) ?? process.cwd() })
     },
 
-    // One PreToolUse per patch target; the call is blocked when any is denied.
+    // One PreToolUse per patch target, checked together; the call is blocked when any is denied.
     async before(sessionID, raw, args, callID) {
       const c = await call(sessionID, raw, args, callID)
       const fields = { tool_name: c.name, tool_input: c.tool, tool_use_id: c.id, cwd: c.cwd }
       const targets = typeof c.tool.patchText === "string" ? patchTargets(c.tool.patchText) : []
       if (!targets.length) return send("PreToolUse", sessionID, fields)
-      for (const target of targets) {
-        const result = await send("PreToolUse", sessionID, { ...fields, tool_input: { ...c.tool, file_path: path.resolve(c.cwd, target) } })
-        if (result.blocked) return result
-      }
-      return { blocked: false }
+      const results = await Promise.all(
+        targets.map((target) => send("PreToolUse", sessionID, { ...fields, tool_input: { ...c.tool, file_path: path.resolve(c.cwd, target) } })),
+      )
+      return results.find((result) => result.blocked) ?? { blocked: false }
     },
 
     async after(sessionID, raw, args, callID, response) {
@@ -306,7 +308,7 @@ async function server(input) {
   if (!MANAGED && managedInstalled()) return {}
   const client = input?.client
   const cwds = new Map()
-  const assistant = new Set()
+  const assistant = new Map()
   const hooks = core({
     info: async (id) => (await client.session.get({ path: { id } }))?.data,
     cwd: async (id) => cwds.get(id) ?? input?.directory,
@@ -321,7 +323,7 @@ async function server(input) {
           if (p.info.directory) cwds.set(p.info.id, p.info.directory)
           await hooks.started(p.info.id, p.info.parentID, p.info.directory ?? input?.directory)
         } else if (event?.type === "message.updated" && p.info?.role === "assistant") {
-          assistant.add(p.info.id)
+          assistant.set(p.info.id, p.info.sessionID)
           const turn = hooks.turn(p.info.sessionID, p.info.id)
           if (p.info.providerID && p.info.modelID) turn.model = `${p.info.providerID}/${p.info.modelID}`
           if (p.info.path?.cwd) cwds.set(p.info.sessionID, p.info.path.cwd)
@@ -331,9 +333,9 @@ async function server(input) {
         } else if (event?.type === "session.idle" || (event?.type === "session.status" && p.status?.type === "idle")) {
           await hooks.idle(p.sessionID)
         } else if (event?.type === "session.deleted" && p.info?.id) {
-          await hooks.ended(p.info.id, p.info.parentID ?? null, p.info.directory ?? input?.directory)
+          await hooks.ended(p.info.id, p.info.parentID, p.info.directory ?? input?.directory)
           cwds.delete(p.info.id)
-          assistant.clear()
+          for (const [message, session] of assistant) if (session === p.info.id) assistant.delete(message)
         }
       } catch (error) {
         log(`event ${event?.type} failed: ${error?.message ?? error}`)

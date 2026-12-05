@@ -84,14 +84,18 @@ try {
     if ($admin) {
         $M = $env:OPENCODE_TEST_MANAGED_CONFIG_DIR
         New-Item -ItemType Directory -Force -Path $M | Out-Null
-        # The managed copy reuses a current binary already in place instead of downloading one.
+        # A binary already in place is reused only when it matches a pinned sha256; anything else would be downloaded.
         $managedBin = [IO.Path]::Combine($M, 'rogue-security', 'bin', 'rogue-hook.exe')
         New-FakeBin $managedBin
-        & icacls $managedBin /setowner '*S-1-5-32-544' | Out-Null
         $jsonc = Join-Path $M 'opencode.jsonc'
         $original = "{`n  // admin settings`n  `"model`": `"x`",`n  `"plugin`": [`"other`"]`n}`n"
         [IO.File]::WriteAllText($jsonc, $original)
         Run @() | Out-Null
+        Check 'a planted binary that matches no pin is not reused' { -not (Run @('-Managed')) -and -not (Test-Path -LiteralPath ([IO.Path]::Combine($M, 'rogue-security', 'plugin'))) -and (Read-Text $jsonc) -ceq $original }
+        Remove-Item -Recurse -Force -LiteralPath (Join-Path $M '.rogue-security.lock') -ErrorAction SilentlyContinue
+        $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $managedBin).Hash.ToLowerInvariant()
+        $pinFile = Join-Path $Bundle 'rogue-hook.json'
+        [IO.File]::WriteAllText($pinFile, ([regex]::Replace((Read-Text $pinFile), '("windows-[a-z0-9]+"\s*:\s*")[0-9a-f]{64}', "`${1}$hash")))
         Check 'managed install merges into opencode.jsonc and removes the per-user copy' { (Run @('-Managed')) -and (Read-Text $jsonc).Contains('"./rogue-security/plugin", "other"') -and -not (Test-Path -LiteralPath $Plugin) }
         Check 'managed copy: rogue.managed id and its own binary' { (Read-Text ([IO.Path]::Combine($M, 'rogue-security', 'plugin', 'index.js'))).Contains('const ID = "rogue.managed"') -and (Test-Path -LiteralPath ([IO.Path]::Combine($M, 'rogue-security', 'bin', 'rogue-hook.exe'))) }
         Check 'managed status passes' { Run @('-Managed', '-Status') }
