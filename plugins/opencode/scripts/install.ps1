@@ -202,6 +202,9 @@ if ($Managed -and (Test-Path -LiteralPath $managedConfig -PathType Leaf)) {
     try { $configText = (New-Object IO.StreamReader($fs)).ReadToEnd(); $configTrusted = Test-AdminOnly $managedConfig } finally { $fs.Dispose() }
 }
 if ($Managed) { Protect-AdminOnly $ConfigDir }
+# Hardening can drop the grant that made it untrusted, so it goes now: a run that fails later must not leave a retry
+# looking at an administrators' file with a user's contents.
+if ($Managed -and $null -ne $configText -and -not $configTrusted) { Remove-Item -LiteralPath $managedConfig -Force; $configText = $null }
 if ($Managed -and (Get-ManagedConfig) -ne $managedConfig) { throw "A config file appeared in $ManagedDir during the install. Check $ManagedDir and run the installer again." }
 # One installer at a time, so a concurrent run cannot lose the bridge's env file.
 $Lock = Join-Path $ConfigDir '.rogue-security.lock'
