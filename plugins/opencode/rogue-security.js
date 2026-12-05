@@ -1,7 +1,7 @@
 // Rogue Security for OpenCode. One dependency-free module: V1 loads `server`, V2 loads `setup`.
 // Each hook becomes a Claude Code hook payload piped to `rogue-hook opencode <Event>`. Any failure allows.
 import { spawn } from "node:child_process"
-import { appendFileSync, mkdirSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -33,6 +33,26 @@ const TOOLS = {
 const MCP_RESOURCE_TOOLS = new Set(["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"])
 const FILE_TOOLS = new Set(["Read", "Write", "Edit", "lsp"])
 const sanitize = (value) => String(value).replace(/[^a-zA-Z0-9_-]/g, "_")
+const MANAGED_DIR =
+  process.env.OPENCODE_TEST_MANAGED_CONFIG_DIR ||
+  (process.platform === "darwin"
+    ? "/Library/Application Support/opencode"
+    : process.platform === "win32"
+      ? path.join(process.env.ProgramData || "C:\\ProgramData", "opencode")
+      : "/etc/opencode")
+
+// A per-user copy stands down where the managed copy is installed and registered, so each event is evaluated once.
+function managedInstalled() {
+  try {
+    if (!existsSync(path.join(MANAGED_DIR, "rogue-security", "plugin", "index.js"))) return false
+    return ["opencode.json", "opencode.jsonc"].some((name) => {
+      const file = path.join(MANAGED_DIR, name)
+      return existsSync(file) && readFileSync(file, "utf8").includes('"./rogue-security/plugin"')
+    })
+  } catch {
+    return false
+  }
+}
 
 function log(message) {
   try {
@@ -174,7 +194,7 @@ function core(host) {
     if (TOOLS[raw]) return TOOLS[raw]
     if (MCP_RESOURCE_TOOLS.has(raw)) {
       if (typeof args?.server === "string" && args.server) return `mcp__${args.server}__${raw}`
-      return raw === "list_mcp_resource_templates" ? "mcp__opencode__list_resource_templates" : "mcp__opencode__list_resources"
+      return `mcp__opencode__${raw.replace("_mcp_", "_")}`
     }
     servers ??= Promise.resolve()
       .then(() => host.servers())
@@ -185,6 +205,8 @@ function core(host) {
       const prefix = `${sanitize(name)}_`
       if (raw.startsWith(prefix) && (!best || prefix.length > sanitize(best).length + 1)) best = name
     }
+    // A failed or stale lookup is retried on the next unmatched tool instead of being kept for the session.
+    if (!best) servers = undefined
     return best ? `mcp__${best}__${raw.slice(sanitize(best).length + 1)}` : raw
   }
 
@@ -269,9 +291,11 @@ function core(host) {
     },
 
     async ended(sessionID, parentID, cwd) {
+      // A deleted session can no longer be looked up, so one this shim never saw start may be a child: no SessionEnd.
+      const known = parentID !== undefined || parents.has(sessionID)
       if (parentID !== undefined) parents.set(sessionID, parentID ?? null)
       const root = await rootOf(sessionID)
-      if (root === sessionID) await send("SessionEnd", sessionID, { reason: "other", cwd })
+      if (known && root === sessionID) await send("SessionEnd", sessionID, { reason: "other", cwd })
       for (const map of [parents, contexts, turns, stopped, started]) map.delete(sessionID)
     },
   }
@@ -279,8 +303,10 @@ function core(host) {
 
 // V1: `{ id, server }` hooks. A throw blocks the prompt or the tool call.
 async function server(input) {
+  if (!MANAGED && managedInstalled()) return {}
   const client = input?.client
   const cwds = new Map()
+  const assistant = new Set()
   const hooks = core({
     info: async (id) => (await client.session.get({ path: { id } }))?.data,
     cwd: async (id) => cwds.get(id) ?? input?.directory,
@@ -295,10 +321,11 @@ async function server(input) {
           if (p.info.directory) cwds.set(p.info.id, p.info.directory)
           await hooks.started(p.info.id, p.info.parentID, p.info.directory ?? input?.directory)
         } else if (event?.type === "message.updated" && p.info?.role === "assistant") {
+          assistant.add(p.info.id)
           const turn = hooks.turn(p.info.sessionID, p.info.id)
           if (p.info.providerID && p.info.modelID) turn.model = `${p.info.providerID}/${p.info.modelID}`
           if (p.info.path?.cwd) cwds.set(p.info.sessionID, p.info.path.cwd)
-        } else if (event?.type === "message.part.updated" && p.part?.type === "text" && !p.part.synthetic) {
+        } else if (event?.type === "message.part.updated" && p.part?.type === "text" && !p.part.synthetic && assistant.has(p.part.messageID)) {
           const turn = hooks.turn(p.part.sessionID, p.part.messageID)
           turn.parts.set(p.part.id, p.part.text ?? "")
         } else if (event?.type === "session.idle" || (event?.type === "session.status" && p.status?.type === "idle")) {
@@ -306,6 +333,7 @@ async function server(input) {
         } else if (event?.type === "session.deleted" && p.info?.id) {
           await hooks.ended(p.info.id, p.info.parentID ?? null, p.info.directory ?? input?.directory)
           cwds.delete(p.info.id)
+          assistant.clear()
         }
       } catch (error) {
         log(`event ${event?.type} failed: ${error?.message ?? error}`)
@@ -335,8 +363,9 @@ async function server(input) {
 
     async "tool.execute.after"(info, output) {
       if (!output || typeof output !== "object") return
+      // Code mode reads an MCP result's structuredContent too, so it is checked with the text.
       const response = Array.isArray(output.content)
-        ? output.content.filter((part) => part?.type === "text").map((part) => part.text).join("\n")
+        ? [textOf(output.content), output.structuredContent && JSON.stringify(output.structuredContent)].filter(Boolean).join("\n")
         : { output: output.output, title: output.title, metadata: output.metadata }
       const result = await hooks.after(info.sessionID, info.tool, info.args, info.callID, response)
       if (!result.blocked) return
@@ -365,6 +394,7 @@ const textOf = (content) =>
 // V2: `{ id, setup }`. V1 1.19's embedded core also calls setup without these domains, so it registers nothing there.
 async function setup(ctx) {
   if (typeof ctx?.session?.hook !== "function" || typeof ctx?.tool?.hook !== "function") return
+  if (!MANAGED && managedInstalled()) return
   const unwrap = (value) => value?.data ?? value
   const info = async (id) => {
     const session = unwrap(await ctx.session.get({ sessionID: id }))
@@ -402,7 +432,7 @@ async function setup(ctx) {
     const response =
       event.status === "error"
         ? { error: event.error?.message }
-        : (textOf(event.result?.content) ?? event.result?.output)
+        : textOf(event.result?.content) || event.result?.output
     const result = await hooks.after(event.sessionID, event.tool, event.input, event.id, response)
     if (!result.blocked) return
     if (event.status === "error") event.error = { message: result.reason }

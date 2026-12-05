@@ -54,7 +54,7 @@ check "status fails after uninstall" '! run --status'
 # --managed, unprivileged: a copy of the bundle without the root check and chown.
 M="$P/managed-bundle"; MD="$OPENCODE_TEST_MANAGED_CONFIG_DIR"; MCONF="$MD/opencode.json"
 cp -R "$B" "$M"
-sed -i.bak -e 's|\[ "$(id -u)" = 0 \]|true|' -e 's|chown -R 0:0|true|' "$M/scripts/install.sh"
+sed -i.bak -e 's|\[ "$(id -u)" = 0 \]|true|' -e 's|chown -R 0:0|true|' -e 's|root_owned "$BIN" \&\& ||' "$M/scripts/install.sh"
 mrun() { bash "$M/scripts/install.sh" --managed "$@" >"$H/out" 2>"$H/err"; }
 version "$PIN"
 check "managed without a binary of its own: refused, nothing installed" '! mrun && grep -q "Nothing was installed" "$H/err" && [ ! -e "$MD/rogue-security" ] && [ ! -e "$MCONF" ]'
@@ -105,5 +105,8 @@ check "~/.opencode/bin is detected" 'lib /usr/bin:/bin "$P/u" opencode_detected'
 check "the config folder is detected" 'lib /usr/bin:/bin "$P/cfg" opencode_detected'
 stubs='install_opencode() { echo "opencode $*"; }; install_claude_managed() { echo claude; }'
 check "--managed --opencode installs only the OpenCode managed copy" '[ "$(lib /usr/bin:/bin "$P/home" "$stubs; main --managed --opencode")" = "opencode --managed" ]'
+check "--opencode --status goes to the OpenCode installer" '[ "$(lib /usr/bin:/bin "$P/home" "$stubs; main --opencode --status")" = "opencode --status" ]'
+check "--managed --opencode --uninstall removes the managed copy" '[ "$(lib /usr/bin:/bin "$P/home" "$stubs; main --managed --opencode --uninstall")" = "opencode --managed --uninstall" ]'
+check "--status without --opencode is refused" '! lib /usr/bin:/bin "$P/home" "$stubs; main --claude --status" >/dev/null 2>&1'
 
 [ "$fails" = 0 ] && echo "all OpenCode shell tests passed" || { echo "$fails failed" >&2; exit 1; }

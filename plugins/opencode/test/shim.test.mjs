@@ -17,6 +17,8 @@ const LOG = path.join(TMP, "calls.jsonl")
 const RULES = path.join(TMP, "rules.json")
 const HOME_BIN = path.join(HOME, ".rogue", "bin", "rogue-hook")
 const PROJECT = path.join(TMP, "project")
+const MANAGED_DIR = path.join(TMP, "managed-config")
+process.env.OPENCODE_TEST_MANAGED_CONFIG_DIR = MANAGED_DIR
 
 process.env.HOME = HOME
 if (os.homedir() !== HOME) throw new Error("this runtime ignores HOME set at runtime; run the suite with node --test")
@@ -201,7 +203,7 @@ describe("V1 server hooks", () => {
     assert.equal("structuredContent" in mcp, false)
     const post = calls().filter((c) => c.event === "PostToolUse").map((c) => c.payload)
     assert.deepEqual(post[0].tool_response, { output: "AKIA...", title: "t", metadata: { diff: "AKIA" } })
-    assert.equal(post[1].tool_response, "AKIA")
+    assert.equal(post[1].tool_response, 'AKIA\n{"key":"AKIA"}')
   })
 
   test("a subagent reports under the root session with its own id", async () => {
@@ -233,6 +235,8 @@ describe("V1 server hooks", () => {
     const ev = (type, properties) => hooks.event({ event: { type, properties } })
     await ev("session.created", { info: { id: "s1", directory: PROJECT } })
     await ev("message.updated", { info: { id: "m1", sessionID: "s1", role: "assistant", providerID: "openrouter", modelID: "m", path: { cwd: "/w" } } })
+    // The user's own text part is not the reply.
+    await ev("message.part.updated", { part: { id: "u1", messageID: "u0", sessionID: "s1", type: "text", text: "my prompt" } })
     await ev("message.part.updated", { part: { id: "p1", messageID: "m1", sessionID: "s1", type: "text", text: "Hello" } })
     await ev("message.part.updated", { part: { id: "p1", messageID: "m1", sessionID: "s1", type: "text", text: "Hello there" } })
     await ev("session.idle", { sessionID: "s1" })
@@ -302,7 +306,7 @@ describe("V2 setup hooks", () => {
     assert.equal(pre[2].tool_name, "mcp__gh__list_issues")
     rules({ PreToolUse: { hookSpecificOutput: { permissionDecision: "deny", permissionDecisionReason: "nope" } }, PostToolUse: { decision: "block", reason: "leak" } })
     await assert.rejects(hooks["tool.execute.before"]({ tool: "shell", sessionID: "s1", id: "c4", input: { command: "rm" } }), /nope/)
-    const done = { tool: "read", sessionID: "s1", id: "c5", input: {}, status: "completed", result: { content: [{ type: "text", text: "AKIA" }], output: "AKIA", metadata: { a: 1 } } }
+    const done = { tool: "read", sessionID: "s1", id: "c5", input: {}, status: "completed", result: { content: [], output: "AKIA", metadata: { a: 1 } } }
     await hooks["tool.execute.after"](done)
     assert.deepEqual(done.result, { content: [{ type: "text", text: "Blocked by Rogue Security: leak" }], output: "Blocked by Rogue Security: leak", metadata: {} })
     const failed = { tool: "read", sessionID: "s1", id: "c6", input: {}, status: "error", error: { message: "AKIA in error" } }
@@ -361,6 +365,24 @@ describe("V2 setup hooks", () => {
     await until(() => seen.interrupted.length === 1)
     assert.deepEqual(seen.interrupted, ["s1"])
     cleanup()
+  })
+})
+
+describe("per-user copy beside a managed one", () => {
+  test("stands down only while the managed copy is registered", async () => {
+    mkdirSync(path.join(MANAGED_DIR, "rogue-security", "plugin"), { recursive: true })
+    writeFileSync(path.join(MANAGED_DIR, "rogue-security", "plugin", "index.js"), "")
+    try {
+      const { mod } = await load()
+      assert.ok(Object.keys(await mod.server(v1Input().input)).length > 0, "an unregistered managed copy does not count")
+      writeFileSync(path.join(MANAGED_DIR, "opencode.jsonc"), '{ "plugin": ["./rogue-security/plugin"] }')
+      assert.deepEqual(await mod.server(v1Input().input), {})
+      const { ctx, hooks } = v2Context()
+      await mod.setup(ctx)
+      assert.deepEqual(hooks, {})
+    } finally {
+      rmSync(MANAGED_DIR, { recursive: true, force: true })
+    }
   })
 })
 

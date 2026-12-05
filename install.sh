@@ -51,6 +51,8 @@
 #                          With --grok-build, the Grok CLI hooks go into
 #                          /etc/grok/managed_config.toml instead (with --claude too, both).
 #                          With --opencode, the OpenCode plugin goes into its managed config.
+#   --status | --uninstall with --opencode (and --managed for the managed copy): check or
+#                          remove the OpenCode protection instead of installing it.
 #   -h | --help            print this and exit
 #
 # Note: a key on the command line is visible in `ps` and shell history. For
@@ -83,6 +85,7 @@ NON_INTERACTIVE="${ROGUE_NON_INTERACTIVE:-0}"
 # Explicit agent selection via --claude/--codex/--cursor. Empty = auto-detect all.
 WANT=""
 MANAGED=0
+PLUGIN_OP=
 # Bind the controlling terminal to fd 3 once, so prompts work even under
 # `curl | bash` (where stdin is the script, not the keyboard). If /dev/tty
 # can't be opened (no terminal, or a sandbox that reports "Device not
@@ -1229,6 +1232,7 @@ parse_args() {
       --non-interactive) NON_INTERACTIVE=1 ;;
       --no-statusline)   ROGUE_NO_STATUSLINE=1 ;;
       --managed)         MANAGED=1 ;;
+      --status|--uninstall) PLUGIN_OP="$arg" ;;
       -h|--help)         usage; exit 0 ;;
       *)                 die "Unknown argument: $arg (try --help)" ;;
     esac
@@ -1265,16 +1269,25 @@ grok_build_detected() {
   case "$target" in */.grok/*) return 0 ;; esac
   return 1
 }
-# V1 ships `opencode`, V2 `opencode2`; the curl installer puts them in ~/.opencode/bin, and the config folder marks a desktop-only install.
+# V1 ships `opencode`, V2 `opencode2`; the curl installer puts them in ~/.opencode/bin. The config folder or the
+# Desktop app marks a desktop-only install. Same signals as the endpoint's Fleet detection.
 opencode_detected() {
   have_cmd opencode || have_cmd opencode2 || [ -x "$HOME/.opencode/bin/opencode" ] || [ -x "$HOME/.opencode/bin/opencode2" ] \
-    || [ -d "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" ]
+    || [ -d "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" ] \
+    || [ -d /Applications/OpenCode.app ] || [ -d "$HOME/Applications/OpenCode.app" ]
 }
 cortex_detected() { [ -d "/Applications/Cortex Code.app" ] || [ -d "${CORTEX_HOME:-${SNOWFLAKE_HOME:-$HOME/.snowflake}/cortex}" ] || cortex_cli_installed; }
 
 # ── Dispatch: detect installed agents, install for each ───────────────────────
 main() {
   parse_args "$@"
+
+  if [ -n "$PLUGIN_OP" ]; then
+    [ "$WANT" = " opencode" ] || die "$PLUGIN_OP works with --opencode only."
+    if [ "$MANAGED" = 1 ]; then install_opencode --managed "$PLUGIN_OP" || exit 1
+    else install_opencode "$PLUGIN_OP" || exit 1; fi
+    return
+  fi
 
   if [ "$MANAGED" = 1 ]; then
     case "$WANT" in *grok_build*) install_grok_build --managed || die "Grok CLI managed hooks were not installed." ;; esac

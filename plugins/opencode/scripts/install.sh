@@ -55,6 +55,8 @@ version_at_least() {
   awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 } exit 0 }'
 }
 binary_ok() { local v; v="$(bin_version "$1")"; [ -n "$v" ] && version_at_least "$v" "$PIN"; }
+# Root runs an existing managed binary only when root owns it and no one else can write it.
+root_owned() { [ -n "$(find "$1" -prune -user 0 ! -perm -020 ! -perm -002 2>/dev/null)" ]; }
 
 # The managed config file: the existing opencode.json or opencode.jsonc, else a new opencode.json.
 managed_config() {
@@ -109,6 +111,9 @@ remove_entry() {
   }' "$1"
 }
 
+# The managed copy counts only while the managed config still loads it.
+managed_present() { [ -f "$MANAGED_ROOT/plugin/index.js" ] && grep -qF "$ENTRY" "$(managed_config)" 2>/dev/null; }
+
 # Per-user copies under every home this root can see, unless a path component is a link. Tests: $HOME only.
 remove_user_copies() {
   local h c
@@ -124,7 +129,7 @@ remove_user_copies() {
 }
 
 if [ "$MODE" = --status ]; then
-  if [ "$MANAGED" = 0 ] && [ -f "$MANAGED_ROOT/plugin/index.js" ]; then
+  if [ "$MANAGED" = 0 ] && managed_present; then
     echo "The managed OpenCode copy is installed in $MANAGED_ROOT; the per-user copy is not used. Run --managed --status."
     exit 0
   fi
@@ -144,7 +149,7 @@ if [ "$MANAGED" = 1 ]; then
   [ "$(id -u)" = 0 ] || die "--managed must run as root."
   # Every user's OpenCode reads the managed config and runs the binary, whatever root's umask.
   umask 022
-elif [ "$MODE" = install ] && [ -f "$MANAGED_ROOT/plugin/index.js" ]; then
+elif [ "$MODE" = install ] && managed_present; then
   echo "The managed OpenCode copy is installed in $MANAGED_ROOT, so no per-user copy is installed."
   exit 0
 fi
@@ -156,7 +161,8 @@ mkdir "$LOCK" 2>/dev/null || die "Another OpenCode installer is running, or a pr
 NEW="$CONFIG_DIR/.rogue-security.new-$$"
 TMP="$CONFIG_DIR/.rogue-security.tmp-$$"
 OUTCOME="$CONFIG_DIR/.rogue-security.outcome-$$"
-trap 'rm -rf "$NEW" "$NEW.old" "$TMP" "$OUTCOME" "$LOCK"' EXIT
+MHOME="$CONFIG_DIR/.rogue-security.home-$$"
+trap 'rm -rf "$NEW" "$NEW.old" "$TMP" "$OUTCOME" "$MHOME" "$LOCK"' EXIT
 
 if [ "$MODE" = --uninstall ]; then
   if [ "$MANAGED" = 1 ]; then
@@ -185,8 +191,11 @@ if [ "$MANAGED" = 1 ]; then
   sed 's/^const ID = "rogue-security"$/const ID = "rogue.managed"/' "$SOURCE/rogue-security.js" > "$NEW/plugin/index.js"
   grep -q '^const ID = "rogue.managed"$' "$NEW/plugin/index.js" || die "Cannot mark $NEW/plugin/index.js as the managed copy"
   # The managed binary is updated only here, from the pin, and never from the user's home.
-  if binary_ok "$BIN"; then cp -p "$BIN" "$NEW/bin/rogue-hook" || die "Cannot keep $BIN"
-  else ROGUE_NATIVE_BRIDGE_DIR="$NEW/bin" ROGUE_NATIVE_BRIDGE_RETRY=0 ROGUE_NATIVE_BRIDGE_OUTCOME="$OUTCOME" sh "$NEW/scripts/native-bridge-install.sh" "$NEW" </dev/null
+  if root_owned "$BIN" && binary_ok "$BIN"; then cp -p "$BIN" "$NEW/bin/rogue-hook" || die "Cannot keep $BIN"
+  else
+    # sudo can keep the admin's HOME; the download stages in a root-owned folder instead.
+    mkdir -m 700 "$MHOME" || die "Cannot create $MHOME"
+    HOME="$MHOME" ROGUE_NATIVE_BRIDGE_DIR="$NEW/bin" ROGUE_NATIVE_BRIDGE_RETRY=0 ROGUE_NATIVE_BRIDGE_OUTCOME="$OUTCOME" sh "$NEW/scripts/native-bridge-install.sh" "$NEW" </dev/null
   fi
   CHECK="$NEW/bin/rogue-hook"
 else

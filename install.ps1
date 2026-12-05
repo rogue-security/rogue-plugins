@@ -55,6 +55,12 @@
     Install only for the Grok CLI (Grok Build TUI, grok).
 .PARAMETER OpenCode
     Install only for OpenCode (opencode and opencode2).
+.PARAMETER Managed
+    With -OpenCode, as an administrator: install the OpenCode plugin into its managed config for every user.
+.PARAMETER Status
+    With -OpenCode: check the OpenCode protection instead of installing it.
+.PARAMETER Uninstall
+    With -OpenCode: remove the OpenCode protection.
 #>
 [CmdletBinding()]
 param(
@@ -74,7 +80,10 @@ param(
     [switch]$Muse,
     [switch]$Cortex,
     [switch]$GrokBuild,
-    [switch]$OpenCode
+    [switch]$OpenCode,
+    [switch]$Managed,
+    [switch]$Status,
+    [switch]$Uninstall
 )
 
 $ErrorActionPreference = 'Stop'
@@ -635,10 +644,14 @@ function Test-CortexCliInstalled {
 }
 
 # V1 ships `opencode`, V2 `opencode2`; the config folder marks a desktop-only install.
+# Same signals as the endpoint's Fleet detection: the CLIs, OpenCode's install dir, the config folder or the Desktop app.
 function Test-OpenCodeInstalled {
     if ((Get-Command opencode -ErrorAction SilentlyContinue) -or (Get-Command opencode2 -ErrorAction SilentlyContinue)) { return $true }
     $config = if ($env:OPENCODE_CONFIG_DIR) { $env:OPENCODE_CONFIG_DIR } elseif ($env:XDG_CONFIG_HOME) { Join-Path $env:XDG_CONFIG_HOME 'opencode' } else { Join-Path $env:USERPROFILE '.config\opencode' }
-    return [bool](Test-Path -LiteralPath $config -PathType Container)
+    $local = Join-Path $env:USERPROFILE 'AppData\Local'
+    foreach ($path in (Join-Path $env:USERPROFILE '.opencode\bin\opencode.exe'), (Join-Path $env:USERPROFILE '.opencode\bin\opencode2.exe')) { if (Test-Path -LiteralPath $path -PathType Leaf) { return $true } }
+    foreach ($path in $config, (Join-Path $local 'OpenCode'), (Join-Path $local 'Programs\OpenCode')) { if (Test-Path -LiteralPath $path -PathType Container) { return $true } }
+    return $false
 }
 
 # Other tools ship a `grok`, so one on PATH counts only in a .grok folder or WinGet's xAI.GrokBuild package.
@@ -666,7 +679,37 @@ function Install-GeminiExtension {
 
 # Test seam: load only the functions above (tests/test_install_kiro_ps1.ps1,
 # tests/test_install_env_ps1.ps1, tests/test_install_gemini_ps1.ps1).
+# Downloads the OpenCode plugin release and runs its own installer with these switches.
+function Invoke-OpenCodeInstaller {
+    param([string[]]$Arguments)
+    # Windows PowerShell 5.1 may still default to TLS 1.0, which GitHub refuses; this also runs before the main TLS setup.
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $asset = 'rogue-plugin-opencode.tar.gz'
+    $url = if ($env:ROGUE_PLUGIN_VERSION) { "https://github.com/$PluginRepo/releases/download/$($env:ROGUE_PLUGIN_VERSION)/$asset" } else { "https://github.com/$PluginRepo/releases/latest/download/$asset" }
+    $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("rogue-opencode-" + [System.IO.Path]::GetRandomFileName())
+    New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+    try {
+        Log "Downloading plugin $asset"
+        $tarball = Join-Path $tmp 'p.tar.gz'
+        Invoke-WebRequest -Uri $url -OutFile $tarball -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
+        & tar -xzf $tarball -C $tmp
+        if ($LASTEXITCODE -ne 0) { throw "Could not extract the OpenCode plugin tarball (is 'tar' available?)." }
+        & powershell -NoProfile -ExecutionPolicy Bypass -File ([System.IO.Path]::Combine($tmp, 'rogue-plugin-opencode', 'scripts', 'install.ps1')) @Arguments
+        if ($LASTEXITCODE -ne 0) { throw 'the OpenCode hook installer failed' }
+    } finally {
+        Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+    }
+}
+
 if ($env:ROGUE_INSTALL_LIB_ONLY) { return }
+
+# Managed install, status and uninstall go straight to the OpenCode installer: no key, no other agents.
+if ($Managed -or $Status -or $Uninstall) {
+    if (-not $OpenCode) { Die '-Managed, -Status and -Uninstall work with -OpenCode only.' }
+    try { Invoke-OpenCodeInstaller @(@('-Managed', '-Status', '-Uninstall') | Where-Object { (Get-Variable $_.TrimStart('-') -ValueOnly) }) }
+    catch { Die "OpenCode: $($_.Exception.Message)" }
+    exit 0
+}
 
 try {
     [Net.ServicePointManager]::SecurityProtocol = `
@@ -1068,29 +1111,12 @@ if ($hasGrokBuild) {
 if ($hasOpenCode) {
     Write-Host ""
     Write-Host "Rogue Security - OpenCode" -ForegroundColor Cyan
-    $asset = 'rogue-plugin-opencode.tar.gz'
-    if ($env:ROGUE_PLUGIN_VERSION) {
-        $url = "https://github.com/$PluginRepo/releases/download/$($env:ROGUE_PLUGIN_VERSION)/$asset"
-    } else {
-        $url = "https://github.com/$PluginRepo/releases/latest/download/$asset"
-    }
-    $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("rogue-opencode-" + [System.IO.Path]::GetRandomFileName())
-    New-Item -ItemType Directory -Path $tmp -Force | Out-Null
     try {
-        Log "Downloading plugin $asset"
-        $tarball = Join-Path $tmp 'p.tar.gz'
-        Invoke-WebRequest -Uri $url -OutFile $tarball -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
-        & tar -xzf $tarball -C $tmp
-        if ($LASTEXITCODE -ne 0) { throw "Could not extract the OpenCode plugin tarball (is 'tar' available?)." }
-        $openCodeInstaller = [System.IO.Path]::Combine($tmp, 'rogue-plugin-opencode', 'scripts', 'install.ps1')
-        & powershell -NoProfile -ExecutionPolicy Bypass -File $openCodeInstaller
-        if ($LASTEXITCODE -ne 0) { throw 'the OpenCode hook installer failed' }
+        Invoke-OpenCodeInstaller @()
         Ok 'OpenCode hooks installed'
     } catch {
         if ($OpenCode) { throw }
         Warn2 "OpenCode hooks not installed ($($_.Exception.Message)). If the asset isn't published yet, re-run the installer once it is."
-    } finally {
-        Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
     }
 }
 

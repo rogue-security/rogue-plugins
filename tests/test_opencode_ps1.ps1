@@ -44,6 +44,10 @@ try {
     Remove-Item Env:ROGUE_INSTALL_LIB_ONLY
     $savedPath = $env:PATH; $env:PATH = Join-Path $H 'empty-path'
     Check 'no OpenCode detected in an empty profile' { -not (Test-OpenCodeInstalled) }
+    $desktop = [IO.Path]::Combine($H, 'AppData', 'Local', 'Programs', 'OpenCode')
+    New-Item -ItemType Directory -Force -Path $desktop | Out-Null
+    Check 'the Desktop app marks an OpenCode install' { Test-OpenCodeInstalled }
+    Remove-Item -LiteralPath $desktop
     New-Item -ItemType Directory -Force -Path $Config | Out-Null
     Check 'the config folder marks an OpenCode install' { Test-OpenCodeInstalled }
     $env:PATH = $savedPath

@@ -52,6 +52,12 @@ function Test-AdminOwned {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
     return (Get-Acl -LiteralPath $Path).GetOwner([Security.Principal.SecurityIdentifier]).Value -in 'S-1-5-32-544', 'S-1-5-18'
 }
+# The managed copy counts only while the managed config still loads it and administrators own its plugin.
+function Test-ManagedPresent {
+    $index = Join-Path $ManagedRoot 'plugin\index.js'
+    $config = Get-ManagedConfig
+    return (Test-AdminOwned $index) -and (Test-Path -LiteralPath $config) -and [IO.File]::ReadAllText($config).Contains($Entry)
+}
 function Get-ManagedConfig {
     foreach ($name in 'opencode.json', 'opencode.jsonc') {
         $f = Join-Path $ManagedDir $name
@@ -111,7 +117,7 @@ function Write-Atomic {
 }
 
 if ($Status) {
-    if (-not $Managed -and (Test-Path -LiteralPath (Join-Path $ManagedRoot 'plugin\index.js'))) {
+    if (-not $Managed -and (Test-ManagedPresent)) {
         Write-Output "The managed OpenCode copy is installed in $ManagedRoot; the per-user copy is not used. Run -Managed -Status."
         exit 0
     }
@@ -133,7 +139,7 @@ if ($Status) {
 if ($Managed) {
     $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     if (-not $admin) { throw '-Managed must run as administrator.' }
-} elseif (-not $Uninstall -and (Test-Path -LiteralPath (Join-Path $ManagedRoot 'plugin\index.js'))) {
+} elseif (-not $Uninstall -and (Test-ManagedPresent)) {
     Write-Output "The managed OpenCode copy is installed in $ManagedRoot, so no per-user copy is installed."
     exit 0
 }
