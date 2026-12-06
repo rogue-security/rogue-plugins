@@ -814,6 +814,11 @@ echo "== the Node shipper and the sh shipper share one state format"
 if ! command -v node >/dev/null 2>&1; then
   echo "NOTE: node not found — skipping the cross-language state cases"
 else
+  new_case mjsall
+  seed 1 2 opencode "$CASE/home/.rogue/logs/opencode.log"
+  ship_mjs gemini 9.9.9 gemini "ROGUE_SHIP_ALL=1"
+  check "the Node shipper collects opencode.log under ROGUE_SHIP_ALL" "opencode.log" "$(strf 0 log_file)"
+
   new_case xlang
   glog="$CASE/home/.rogue/logs/gemini.log"
   seed 1 3 gemini "$glog"

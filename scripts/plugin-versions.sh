@@ -73,6 +73,7 @@ MUSE_V=$(read_json_version "plugins/muse/plugin.json")
 CORTEX_V=$(read_json_version "plugins/cortex/.cortex-plugin/plugin.json")
 GROK_BUILD_V=$(read_json_version "plugins/grok-build/plugin.json")
 PI_V=$(read_json_version "plugins/pi/plugin.json")
+OPENCODE_V=$(read_json_version "plugins/opencode/plugin.json")
 CLAUDE_V=$(read_json_version "plugins/rogue/.claude-plugin/plugin.json")
 CODEX_V=$(read_json_version "plugins/codex/.codex-plugin/plugin.json")
 CURSOR_V=$(read_json_version "plugins/cursor/.cursor-plugin/plugin.json")
@@ -104,7 +105,8 @@ cat <<JSON
     "muse": "$MUSE_V",
     "cortex": "$CORTEX_V",
     "grok_build": "$GROK_BUILD_V",
-    "pi": "$PI_V"
+    "pi": "$PI_V",
+    "opencode": "$OPENCODE_V"
   }
 }
 JSON

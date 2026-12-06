@@ -252,6 +252,24 @@ Verify with `/status` in Claude Code (`Setting sources` lists `Enterprise manage
 settings (drop-ins)`), then run `claude --bare -p "hi"` and find the session in
 AIDR.
 
+### OpenCode
+
+OpenCode installs per user with one line, run as the user:
+
+```bash
+# macOS, Linux, WSL (inside the distro)
+curl -fsSL https://raw.githubusercontent.com/rogue-security/rogue-plugins/main/install.sh | bash -s -- --opencode
+```
+```powershell
+# Windows
+irm https://raw.githubusercontent.com/rogue-security/rogue-plugins/main/install.ps1 -OutFile $env:TEMP\rogue.ps1; powershell -NoProfile -ExecutionPolicy Bypass -File $env:TEMP\rogue.ps1 -OpenCode
+```
+
+To load it for every user so that a project cannot unload it, run
+`sudo bash install.sh --managed --opencode` instead. It registers the plugin in
+OpenCode's managed `opencode.json(c)` and merges into an existing file. The
+managed copy ignores `~/.rogue-env` and needs `/etc/rogue/env`. See the OpenCode section of the README.
+
 ## How it all fits together
 
 Every hook in the plugin runs this preamble before POSTing the event:
