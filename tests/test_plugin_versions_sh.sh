@@ -19,7 +19,7 @@ out=$(bash "$SCRIPT" "$REPO" 2>/dev/null) || { bad "real tree" "exited non-zero"
 
 flat=$(printf '%s' "$out" | tr -d ' \t\n\r')
 
-for slug in claude codex cursor copilot gemini antigravity kiro muse cortex grok_build opencode; do
+for slug in claude codex cursor copilot gemini antigravity kiro muse cortex grok_build pi opencode; do
   case "$flat" in
     *"\"$slug\":\""*) ok "emits $slug" ;;
     *) bad "emits $slug" "key missing from: $out" ;;
@@ -31,11 +31,11 @@ case "$flat" in
   *) bad "carries schema 1" "not found in: $out" ;;
 esac
 
-# Exactly seven plugin keys — an extra key means a plugin was added without a
+# Exactly eleven plugin keys (grok_build does not match [a-z]+) — an extra key means a plugin was added without a
 # matching backend mapping, which resolves to null (never outdated).
 keys=$(printf '%s' "$flat" | grep -oE '"[a-z]+":"[0-9]+\.[0-9]+\.[0-9]+"' | wc -l | tr -d ' ')
-if [ "$keys" = "10" ]; then ok "exactly ten plugin versions"; else
-  bad "exactly ten plugin versions" "found $keys"; fi
+if [ "$keys" = "11" ]; then ok "exactly eleven plugin versions"; else
+  bad "exactly eleven plugin versions" "found $keys"; fi
 
 # Every value must be a bare X.Y.Z. "unknown", "v1.2.3" and "1.2" all coerce
 # wrong on the consumer side.
@@ -91,7 +91,7 @@ fixture=$(mktemp -d)
 trap 'rm -rf "$fixture"' EXIT
 mkdir -p "$fixture/plugins/rogue/.claude-plugin" "$fixture/plugins/codex/.codex-plugin" \
          "$fixture/plugins/cursor/.cursor-plugin" "$fixture/plugins/copilot" \
-         "$fixture/plugins/gemini" "$fixture/plugins/antigravity" "$fixture/plugins/kiro" "$fixture/plugins/muse" "$fixture/plugins/cortex/.cortex-plugin" "$fixture/plugins/grok-build" "$fixture/plugins/opencode"
+         "$fixture/plugins/gemini" "$fixture/plugins/antigravity" "$fixture/plugins/kiro" "$fixture/plugins/muse" "$fixture/plugins/cortex/.cortex-plugin" "$fixture/plugins/grok-build" "$fixture/plugins/pi" "$fixture/plugins/opencode"
 echo '{"version":"1.2.3"}' > "$fixture/plugins/rogue/.claude-plugin/plugin.json"
 echo '{"version":"2.3.4"}' > "$fixture/plugins/codex/.codex-plugin/plugin.json"
 echo '{"version":"3.4.5"}' > "$fixture/plugins/cursor/.cursor-plugin/plugin.json"
@@ -100,6 +100,7 @@ echo '9.9.9' > "$fixture/plugins/kiro/VERSION"
 echo '{"version":"0.1.0"}' > "$fixture/plugins/muse/plugin.json"
 echo '{"version":"0.2.0"}' > "$fixture/plugins/cortex/.cortex-plugin/plugin.json"
 echo '{"version":"0.3.0"}' > "$fixture/plugins/grok-build/plugin.json"
+echo '{"version":"0.4.0"}' > "$fixture/plugins/pi/plugin.json"
 echo '{"version":"0.4.0"}' > "$fixture/plugins/opencode/plugin.json"
 echo '{"version":"4.5.6"}' > "$fixture/plugins/copilot/plugin.json"
 echo '{"version":"5.6.7"}' > "$fixture/plugins/gemini/gemini-extension.json"
@@ -107,7 +108,7 @@ echo '6.7.8' > "$fixture/plugins/antigravity/VERSION"
 
 out=$(bash "$SCRIPT" "$fixture" 2>/dev/null) || bad "complete fixture tree succeeds" "exited non-zero"
 flat=$(printf '%s' "$out" | tr -d ' \t\n\r')
-for mapping in claude:1.2.3 codex:2.3.4 cursor:3.4.5 copilot:4.5.6 gemini:5.6.7 antigravity:6.7.8 kiro:9.9.9 muse:0.1.0 cortex:0.2.0 grok_build:0.3.0 opencode:0.4.0; do
+for mapping in claude:1.2.3 codex:2.3.4 cursor:3.4.5 copilot:4.5.6 gemini:5.6.7 antigravity:6.7.8 kiro:9.9.9 muse:0.1.0 cortex:0.2.0 grok_build:0.3.0 pi:0.4.0 opencode:0.4.0; do
   slug=${mapping%%:*}; expected=${mapping#*:}
   case "$flat" in
     *"\"$slug\":\"$expected\""*) ok "$slug reads its own fixture ($expected)" ;;

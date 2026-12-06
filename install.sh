@@ -36,6 +36,7 @@
 #   --cortex               install only for Snowflake Cortex Code (CLI and Desktop)
 #   --kiro                 install only for Kiro (IDE, CLI on both engines, Crew)
 #   --grok-build           install only for the Grok CLI (Grok Build TUI, `grok`)
+#   --pi                   install only for Pi (pi.dev)
 #   --opencode             install only for OpenCode (`opencode` and `opencode2`)
 #                          (no agent flag = auto-detect and install for every agent found)
 #   --api-key=KEY          same as ROGUE_API_KEY
@@ -644,6 +645,7 @@ status_agent_ctx() { # sets SC_FAMILY / SC_AGENT from $agents
              cortex_cli_installed && SC_AGENT="cortex_code_cli" ;;
     kiro)    SC_FAMILY="kiro";    SC_AGENT="kiro_cli" ;;
     grok_build) SC_FAMILY="grok_build"; SC_AGENT="grok_build_cli" ;;
+    pi)      SC_FAMILY="pi";      SC_AGENT="pi_coding_agent" ;;
     opencode) SC_FAMILY="opencode"; SC_AGENT="opencode" ;;
     *)       SC_FAMILY="claude";  SC_AGENT="claude_code" ;;
   esac
@@ -1099,6 +1101,26 @@ install_grok_build() {
   [ "$rc" = 0 ] || { warn "Grok CLI hook installation failed."; return 1; }
 }
 
+# install_pi: the Pi extension and its native bridge install themselves from the release asset.
+install_pi() {
+  local tmp asset url
+  tmp="$(mktemp -d)" || return 1
+  asset="rogue-plugin-pi.tar.gz"
+  if [ -n "${ROGUE_PLUGIN_VERSION:-}" ]; then
+    url="https://github.com/${ROGUE_PLUGIN_REPO}/releases/download/${ROGUE_PLUGIN_VERSION}/${asset}"
+  else
+    url="https://github.com/${ROGUE_PLUGIN_REPO}/releases/latest/download/${asset}"
+  fi
+  if ! curl -fsSL --max-time 60 -o "$tmp/plugin.tar.gz" "$url"; then
+    rm -rf "$tmp"; warn "Pi plugin download failed. Pi is not protected."; return 1
+  fi
+  tar -xzf "$tmp/plugin.tar.gz" -C "$tmp" && ROGUE_API_KEY="${ROGUE_API_KEY:-}" ROGUE_BASE_URL="${ROGUE_BASE_URL:-}" \
+    bash "$tmp/rogue-plugin-pi/scripts/install.sh"
+  local rc=$?
+  rm -rf "$tmp"
+  [ "$rc" = 0 ] || { warn "Pi installation failed."; return 1; }
+}
+
 # install_opencode [--managed]: the OpenCode plugin installs itself from its release asset.
 install_opencode() {
   local tmp asset url
@@ -1228,6 +1250,7 @@ parse_args() {
       --cortex)          WANT="$WANT cortex" ;;
       --kiro)            WANT="$WANT kiro" ;;
       --grok-build)      WANT="$WANT grok_build" ;;
+      --pi)              WANT="$WANT pi" ;;
       --opencode)        WANT="$WANT opencode" ;;
       --non-interactive) NON_INTERACTIVE=1 ;;
       --no-statusline)   ROGUE_NO_STATUSLINE=1 ;;
@@ -1268,6 +1291,12 @@ grok_build_detected() {
   case "$target" in /*) ;; *) target="$(dirname "$bin")/$target" ;; esac
   case "$target" in */.grok/*) return 0 ;; esac
   return 1
+}
+# Pi keeps its settings in $PI_CODING_AGENT_DIR (default ~/.pi/agent) from its first run.
+pi_detected() {
+  local d="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
+  case "$d" in "~") d="$HOME" ;; "~/"*) d="$HOME/${d#\~/}" ;; esac
+  [ -d "$d" ] || have_cmd pi
 }
 # V1 ships `opencode`, V2 `opencode2`; the curl installer puts them in ~/.opencode/bin. The config folder or the
 # Desktop app marks a desktop-only install. Same signals as the endpoint's Fleet detection.
@@ -1312,6 +1341,7 @@ main() {
           { have_cmd agy || [ -d "$HOME/.gemini/antigravity" ] || [ -d "$HOME/.gemini/antigravity-ide" ] || [ -d "$HOME/.gemini/antigravity-cli" ]; } \
             || die "--antigravity requested but no Antigravity install was detected (looked for: agy CLI, ~/.gemini/antigravity*). Install Google Antigravity first." ;;
         muse) have_cmd muse || die "Muse Code is not on PATH." ;;
+        pi) pi_detected || die "--pi requested but no Pi install was detected (looked for: \$PI_CODING_AGENT_DIR or ~/.pi/agent, pi on PATH). Install Pi (https://pi.dev) first." ;;
         grok_build) grok_build_detected || die "--grok-build requested but no Grok CLI install was detected (looked for: \$GROK_HOME or ~/.grok, grok on PATH). Install the Grok CLI first." ;;
         opencode) opencode_detected || die "--opencode requested but no OpenCode install was detected (looked for: opencode or opencode2 on PATH, ~/.opencode/bin, ~/.config/opencode). Install OpenCode (https://opencode.ai) first." ;;
         cortex) cortex_detected || die "--cortex requested but no Cortex Code install was detected (looked for: Cortex Code.app, ~/.snowflake/cortex). Start Cortex Code once, then retry." ;;
@@ -1335,14 +1365,15 @@ main() {
     have_cmd muse && agents="$agents muse"
     cortex_detected && agents="$agents cortex"
     grok_build_detected && agents="$agents grok_build"
+    pi_detected && agents="$agents pi"
     opencode_detected && agents="$agents opencode"
-    [ -n "$agents" ] || die "No supported coding agent found (looked for: claude, codex, cursor, gemini, copilot, antigravity, kiro, muse, cortex code, grok cli, opencode). Install Claude Code (https://claude.com/code), OpenAI Codex, Cursor (https://cursor.com), Gemini CLI (https://geminicli.com), GitHub Copilot CLI (https://github.com/github/copilot-cli), Google Antigravity, Kiro (https://kiro.dev), or OpenCode (https://opencode.ai) first."
+    [ -n "$agents" ] || die "No supported coding agent found (looked for: claude, codex, cursor, gemini, copilot, antigravity, kiro, muse, cortex code, grok cli, pi, opencode). Install Claude Code (https://claude.com/code), OpenAI Codex, Cursor (https://cursor.com), Gemini CLI (https://geminicli.com), GitHub Copilot CLI (https://github.com/github/copilot-cli), Google Antigravity, Kiro (https://kiro.dev), or OpenCode (https://opencode.ai) first."
   fi
 
   # Credentials once — every plugin reads the machine env file, else the shared ~/.rogue-env.
   configure_credentials
 
-  local muse_failed=0 cortex_failed=0 grok_build_failed=0 opencode_failed=0
+  local muse_failed=0 cortex_failed=0 grok_build_failed=0 pi_failed=0 opencode_failed=0
   for a in $agents; do
     case "$a" in
       claude)      install_claude ;;
@@ -1356,6 +1387,7 @@ main() {
       # Auto-detected, a failed Cortex install only warns; an explicit --cortex fails the run.
       cortex)      install_cortex || { [ -n "$WANT" ] && cortex_failed=1; } ;;
       grok_build)  install_grok_build || { [ -n "$WANT" ] && grok_build_failed=1; } ;;
+      pi)          install_pi || { [ -n "$WANT" ] && pi_failed=1; } ;;
       opencode)    install_opencode || { [ -n "$WANT" ] && opencode_failed=1; } ;;
     esac
   done
@@ -1371,6 +1403,10 @@ main() {
   fi
   if [ "$grok_build_failed" = 1 ]; then
     warn "Grok CLI hooks were not installed. Other selected agents were processed; fix the Grok CLI error and retry --grok-build."
+    return 1
+  fi
+  if [ "$pi_failed" = 1 ]; then
+    warn "Pi was not protected. Other selected agents were processed; fix the Pi error and retry --pi."
     return 1
   fi
   if [ "$opencode_failed" = 1 ]; then

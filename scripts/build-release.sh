@@ -220,6 +220,19 @@ cp LICENSE "$GROK_BUILD_STAGE/rogue-plugin-grok-build/"
 tar -czf "$DIST/rogue-plugin-grok-build.tar.gz" -C "$GROK_BUILD_STAGE" rogue-plugin-grok-build
 rm -rf "$GROK_BUILD_STAGE"
 
+# Pi loads one extension file; the archive root is the extension, its installers and the bridge pin.
+# Without the pin the Pi installer can't fetch a bridge, so no release ships without every platform's hash.
+for platform in darwin-universal linux-amd64 linux-arm64 windows-amd64 windows-arm64; do
+  grep -Eq "\"$platform\"[[:space:]]*:[[:space:]]*\"[0-9a-f]{64}\"" plugins/pi/rogue-hook.json 2>/dev/null \
+    || { echo "plugins/pi/rogue-hook.json must pin the rogue-hook sha256 for $platform" >&2; exit 1; }
+done
+PI_STAGE=$(mktemp -d)
+mkdir -p "$PI_STAGE/rogue-plugin-pi"
+cp -R plugins/pi/. "$PI_STAGE/rogue-plugin-pi/"
+cp LICENSE "$PI_STAGE/rogue-plugin-pi/"
+tar -czf "$DIST/rogue-plugin-pi.tar.gz" -C "$PI_STAGE" rogue-plugin-pi
+rm -rf "$PI_STAGE"
+
 # OpenCode's installer copies the shim and bridge into the OpenCode config folder; the shim's tests stay out.
 OPENCODE_STAGE=$(mktemp -d)
 mkdir -p "$OPENCODE_STAGE/rogue-plugin-opencode"

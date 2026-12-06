@@ -88,11 +88,13 @@ jobs:
           done < <(git ls-files 'plugins/**/scripts/*.sh' 'install.sh' 'scripts/*.sh' 'scripts/shared/*.sh' 'tests/manual/*.sh')
           [ "$fail" = 0 ] || exit 1
 
-      - name: Muse, Cortex Code and Grok CLI hook and installer tests
+      - name: Muse, Cortex Code, Grok CLI and Pi hook and installer tests
         run: |
           bash tests/test_muse_sh.sh
           bash tests/test_cortex_sh.sh
           bash tests/test_grok_build_sh.sh
+          bash tests/test_pi_sh.sh
+          node --test tests/test_pi_extension.mjs
           pwsh -NoProfile -File tests/test_muse_ps1.ps1
           pwsh -NoProfile -File tests/test_cortex_ps1.ps1
           pwsh -NoProfile -File tests/test_grok_build_ps1.ps1
@@ -466,6 +468,8 @@ jobs:
           powershell -NoProfile -File tests/test_cortex_ps1.ps1
           if ($LASTEXITCODE -ne 0) { exit 1 }
           powershell -NoProfile -File tests/test_grok_build_ps1.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          powershell -NoProfile -File tests/test_pi_ps1.ps1
           if ($LASTEXITCODE -ne 0) { exit 1 }
           powershell -NoProfile -File tests/test_opencode_ps1.ps1
           if ($LASTEXITCODE -ne 0) { exit 1 }
