@@ -220,6 +220,15 @@ cp LICENSE "$GROK_BUILD_STAGE/rogue-plugin-grok-build/"
 tar -czf "$DIST/rogue-plugin-grok-build.tar.gz" -C "$GROK_BUILD_STAGE" rogue-plugin-grok-build
 rm -rf "$GROK_BUILD_STAGE"
 
+# OpenCode's installer copies the shim and bridge into the OpenCode config folder; the shim's tests stay out.
+OPENCODE_STAGE=$(mktemp -d)
+mkdir -p "$OPENCODE_STAGE/rogue-plugin-opencode"
+cp -R plugins/opencode/. "$OPENCODE_STAGE/rogue-plugin-opencode/"
+rm -rf "$OPENCODE_STAGE/rogue-plugin-opencode/test"
+cp LICENSE "$OPENCODE_STAGE/rogue-plugin-opencode/"
+tar -czf "$DIST/rogue-plugin-opencode.tar.gz" -C "$OPENCODE_STAGE" rogue-plugin-opencode
+rm -rf "$OPENCODE_STAGE"
+
 # ── Version manifest ────────────────────────────────────────────────────────
 # The backend resolves every surface's "latest version" from THIS file, fetched
 # from /releases/latest/download/versions.json. It is the reason a release name

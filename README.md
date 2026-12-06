@@ -31,7 +31,7 @@ The one installer detects every supported coding agent and installs the matching
 Rogue plugin into each — **Claude Code**, **OpenAI Codex**, **Cursor**,
 **Gemini CLI**, **GitHub Copilot CLI**, **Google Antigravity**, **Kiro**,
 **Snowflake Cortex Code** (CLI on macOS, Linux and Windows; Desktop on macOS and Windows), and
-the **Grok CLI** (`grok`, the Grok Build TUI) —
+the **Grok CLI** (`grok`, the Grok Build TUI) and **OpenCode** (`opencode` and `opencode2`) —
 writing the shared `~/.rogue-env` (`%USERPROFILE%\.rogue-env` on
 Windows) once. On a machine whose `/etc/rogue/env` (`C:\ProgramData\rogue\env`)
 already holds `ROGUE_API_KEY` it prompts for nothing and writes no user file:
@@ -56,8 +56,8 @@ configures a `Rogue Security` status badge below the Claude prompt
 On macOS, Linux, and WSL, `install.sh` requires Node.js to merge Kiro CLI 2.x agent hooks. Without Node.js, the installer skips those hooks and CLI 2.x sessions are not covered. Install Node.js and re-run the installer. The Windows `install.ps1` merge uses PowerShell and does not require Node.js.
 
 To target specific agents instead of all detected ones, pass `--claude`, `--codex`,
-`--cursor`, `--gemini`, `--copilot`, `--antigravity`, `--kiro`, `--cortex` and/or `--grok-build` (PowerShell:
-`-Claude` / `-Codex` / `-Cursor` / `-Gemini` / `-Copilot` / `-Antigravity` / `-Kiro` / `-Cortex` / `-GrokBuild`):
+`--cursor`, `--gemini`, `--copilot`, `--antigravity`, `--kiro`, `--cortex`, `--grok-build` and/or `--opencode` (PowerShell:
+`-Claude` / `-Codex` / `-Cursor` / `-Gemini` / `-Copilot` / `-Antigravity` / `-Kiro` / `-Cortex` / `-GrokBuild` / `-OpenCode`):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/qualifire-dev/rogue-plugins/main/install.sh | bash -s -- --cursor
@@ -188,6 +188,25 @@ The per-user install copies the bridge to `$GROK_HOME/rogue-security` (default `
 On macOS and Linux, an MDM can run `sudo bash install.sh --managed --grok-build` instead. That command copies the bridge to `/Library/Rogue/grok-bridge` (`/opt/rogue/grok-bridge` on Linux) and writes the hooks into `/etc/grok/managed_config.toml`. Grok runs those hooks before folder trust and under `allow_managed_hooks_only`, and users cannot disable them. The installer writes that file only when it is absent or already Rogue's (its first line is Rogue's marker comment). If the file belongs to someone else, the installer leaves it unchanged, prints the `[[hooks.<Event>]]` entries to merge, and exits non-zero. The managed hooks read only the root-owned `/etc/rogue/env`, never a key in the bridge folder or the user's environment. A per-user bridge stands down while the managed file is Rogue's or holds Rogue's merged hooks, so each event is reported once. Uninstall with `sudo bash /Library/Rogue/grok-bridge/scripts/install.sh --managed --uninstall` (`/opt/rogue/grok-bridge` on Linux). Windows has no root-owned Grok layer, so it uses the per-user install only.
 
 Grok uses Claude Code's hook protocol, so events go to `/api/v1/hooks/grok_build` with agent `grok_build_cli`. The bridge registers `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Stop`, `SubagentStart` and `SubagentStop`. Grok has no `PermissionRequest`, and it cuts `SessionEnd` hooks short, so neither is registered. Grok also fires `Stop` at session shutdown; the bridge answers those locally and posts a `Stop` only when its `reason` is `end_turn` or absent. Each hook has a 15-second Grok timeout; the bridge's request stops after 12 seconds (10 seconds in the PowerShell bridge) and fails open on errors and on responses that are not JSON objects. Grok also runs Claude Code settings hooks, Claude plugin hooks and Cursor `hooks.json` matcher groups, so Rogue's Claude and Cursor bridges stand down when `GROK_HOOK_EVENT` is set and Rogue's Grok hooks are installed (`rogue-security.json` in the Grok hooks folder, or Rogue's entries in `/etc/grok/managed_config.toml`). Managed Claude and Cursor hooks (`ROGUE_HOOK_SOURCE=managed`) never stand down. Grok CLI 1.0.98 was verified on macOS with a mock model: the bridge relayed events, a tool-call deny blocked the shell command, and Claude and Cursor hooks did not post. Logs are stored in `~/.rogue/logs/grok_build.log` and shipped through the existing hook-log transport. Grok Build desktop is Cursor renamed and keeps using the Cursor plugin.
+
+## OpenCode
+
+```bash
+# macOS, Linux, WSL (inside the distro)
+curl -fsSL https://raw.githubusercontent.com/rogue-security/rogue-plugins/main/install.sh | bash -s -- --opencode
+```
+```powershell
+# Windows
+irm https://raw.githubusercontent.com/rogue-security/rogue-plugins/main/install.ps1 -OutFile $env:TEMP\rogue.ps1; powershell -NoProfile -ExecutionPolicy Bypass -File $env:TEMP\rogue.ps1 -OpenCode
+```
+
+One plugin file covers OpenCode 1.x (`opencode`) and 2.x (`opencode2`). It runs the native bridge, `~/.rogue/bin/rogue-hook opencode <Event>`, for every event, so OpenCode needs `rogue-hook` at least the version pinned in `plugins/opencode/rogue-hook.json`. The installer downloads it when it is missing, asks an older one to update itself, and installs nothing when neither works. From a checkout, `bash plugins/opencode/scripts/install.sh` or `powershell -NoProfile -ExecutionPolicy Bypass -File plugins/opencode/scripts/install.ps1` installs the local bundle.
+
+The per-user install writes `<config>/plugins/rogue-security.js` and the bridge folder `<config>/rogue-security`, where `<config>` is `$OPENCODE_CONFIG_DIR`, else `$XDG_CONFIG_HOME/opencode`, else `~/.config/opencode` (`%USERPROFILE%\.config\opencode`). Check it with `bash <config>/rogue-security/scripts/install.sh --status` and remove it with `--uninstall` (PowerShell: `-Status`, `-Uninstall`). Uninstall keeps `~/.rogue-env`, `/etc/rogue/env` and the `rogue-hook` binary.
+
+As root or an administrator, `install.sh --managed` (`install.ps1 -Managed`, or `sudo bash install.sh --managed --opencode` from the one-line installer) copies the plugin and its own `rogue-hook` to `rogue-security/` in OpenCode's managed folder (`/Library/Application Support/opencode`, `/etc/opencode`, `%ProgramData%\opencode`) and adds `"./rogue-security/plugin"` to the `plugin` list of the managed `opencode.json` or `opencode.jsonc`. An existing file is merged, comments included, and uninstall removes only that entry. A project's `-rogue-security`, `-rogue.managed` or `-*` does not unload it. The managed copy ignores the user's `~/.rogue-env`, so it needs the machine credential file (`/etc/rogue/env`, `%ProgramData%\rogue\env`). It removes per-user copies, and a per-user install is skipped while it is present.
+
+Events go to `/api/v1/hooks/opencode`: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `SubagentStart`, `SubagentStop`, `SessionEnd`, and, in OpenCode 2.x, `PermissionRequest` for a permission the user would be asked for. Tool names and arguments are mapped to Claude Code's (`bash` to `Bash`, `apply_patch` to one `Edit` per file, MCP tools to `mcp__<server>__<tool>`), so the same rulesets apply. A block stops the prompt or tool call with the reason; a blocked tool result is replaced; a killed session is aborted. The plugin fails open when `rogue-hook` is missing, fails, times out after 20 seconds or answers with something that is not a JSON object, and logs to `~/.rogue/logs/opencode.log`. `opencode --pure` loads no plugins, managed ones included, and shell commands the user types with `!` are not hooked.
 
 ## Grok Bot
 
