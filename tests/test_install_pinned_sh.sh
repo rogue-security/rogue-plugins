@@ -103,6 +103,16 @@ run "$WORK/nopair.sh" "$H" --cursor
 [ "$LAST_RC" != 0 ] && ok "an explicit --cursor exits non-zero" || bad "an explicit --cursor exits non-zero" "exited 0"
 check "...never extracts it" no "$(extracted "$H")"
 check "...names the refusal" 1 "$(grep -c 'rogue-plugin-cursor.tar.gz has no pinned SHA-256 in release r2099.01.01' "$OUT" || :)"
+for a in pi opencode; do
+  H="$WORK/nopair-$a"
+  # The install folders each agent's detection accepts; no agent CLIs on PATH. The runner may set
+  # XDG_CONFIG_HOME, so OpenCode's folder is named outright.
+  mkdir -p "$H/.pi/agent" "$H/.config/opencode"
+  OPENCODE_CONFIG_DIR="$H/.config/opencode" RUN_PATH="$BIN:/usr/bin:/bin" run "$WORK/nopair.sh" "$H" "--$a"
+  [ "$LAST_RC" != 0 ] && ok "an explicit --$a exits non-zero" || bad "an explicit --$a exits non-zero" "exited 0"
+  check "...never extracts it" no "$(extracted "$H")"
+  check "...names the refusal" 1 "$(grep -c "rogue-plugin-$a.tar.gz has no pinned SHA-256 in release r2099.01.01" "$OUT" || :)"
+done
 echo "== pinned, no pair, auto-detected"
 # The pin names no archive, so an agent the host itself shows (Cortex Code.app) is refused too.
 pin "$WORK/nopairs.sh" r2099.01.01 "rogue-plugin-none.tar.gz=$GOOD"

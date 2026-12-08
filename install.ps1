@@ -740,13 +740,14 @@ function Invoke-OpenCodeInstaller {
     # Windows PowerShell 5.1 may still default to TLS 1.0, which GitHub refuses; this also runs before the main TLS setup.
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     $asset = 'rogue-plugin-opencode.tar.gz'
-    $url = if ($env:ROGUE_PLUGIN_VERSION) { "https://github.com/$PluginRepo/releases/download/$($env:ROGUE_PLUGIN_VERSION)/$asset" } else { "https://github.com/$PluginRepo/releases/latest/download/$asset" }
+    $url = Get-ReleaseAssetUrl $asset
     $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("rogue-opencode-" + [System.IO.Path]::GetRandomFileName())
     New-Item -ItemType Directory -Path $tmp -Force | Out-Null
     try {
         Log "Downloading plugin $asset"
         $tarball = Join-Path $tmp 'p.tar.gz'
         Invoke-WebRequest -Uri $url -OutFile $tarball -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
+        Assert-ReleaseAsset $asset $tarball
         & tar -xzf $tarball -C $tmp
         if ($LASTEXITCODE -ne 0) { throw "Could not extract the OpenCode plugin tarball (is 'tar' available?)." }
         & powershell -NoProfile -ExecutionPolicy Bypass -File ([System.IO.Path]::Combine($tmp, 'rogue-plugin-opencode', 'scripts', 'install.ps1')) @Arguments
@@ -1160,17 +1161,14 @@ if ($hasPi) {
     Write-Host ""
     Write-Host "Rogue Security - Pi" -ForegroundColor Cyan
     $asset = 'rogue-plugin-pi.tar.gz'
-    if ($env:ROGUE_PLUGIN_VERSION) {
-        $url = "https://github.com/$PluginRepo/releases/download/$($env:ROGUE_PLUGIN_VERSION)/$asset"
-    } else {
-        $url = "https://github.com/$PluginRepo/releases/latest/download/$asset"
-    }
+    $url = Get-ReleaseAssetUrl $asset
     $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("rogue-pi-" + [System.IO.Path]::GetRandomFileName())
     New-Item -ItemType Directory -Path $tmp -Force | Out-Null
     try {
         Log "Downloading plugin $asset"
         $tarball = Join-Path $tmp 'p.tar.gz'
         Invoke-WebRequest -Uri $url -OutFile $tarball -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
+        Assert-ReleaseAsset $asset $tarball
         & tar -xzf $tarball -C $tmp
         if ($LASTEXITCODE -ne 0) { throw "Could not extract the Pi plugin tarball (is 'tar' available?)." }
         $piInstaller = [System.IO.Path]::Combine($tmp, 'rogue-plugin-pi', 'scripts', 'install.ps1')
@@ -1186,7 +1184,7 @@ if ($hasPi) {
         if ($LASTEXITCODE -ne 0) { throw 'the Pi installer failed' }
         Ok 'Pi protected'
     } catch {
-        if ($Pi) { throw }
+        if ($Pi) { $failed += 'Pi' }
         Warn2 "Pi not protected ($($_.Exception.Message)). Re-run with -Pi once fixed."
     } finally {
         Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
@@ -1201,7 +1199,7 @@ if ($hasOpenCode) {
         Invoke-OpenCodeInstaller @()
         Ok 'OpenCode hooks installed'
     } catch {
-        if ($OpenCode) { throw }
+        if ($OpenCode) { $failed += 'OpenCode' }
         Warn2 "OpenCode hooks not installed ($($_.Exception.Message)). If the asset isn't published yet, re-run the installer once it is."
     }
 }
