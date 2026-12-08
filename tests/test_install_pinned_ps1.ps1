@@ -115,12 +115,13 @@ $cursorArchive = Join-Path $work $cursorAsset
 $cursorGood = (Get-FileHash -LiteralPath $cursorArchive -Algorithm SHA256).Hash.ToLowerInvariant()
 $exe = (Get-Process -Id $PID).Path
 $onWindows = $env:OS -eq 'Windows_NT'
-$names = 'USERPROFILE', 'HOME', 'LOCALAPPDATA', 'PATH', 'ROGUE_TEST_ARCHIVE', 'ROGUE_NON_INTERACTIVE', 'ROGUE_BASE_URL', 'ROGUE_API_KEY', 'GROK_HOME', 'CORTEX_HOME', 'SNOWFLAKE_HOME'
+$names = 'USERPROFILE', 'HOME', 'LOCALAPPDATA', 'PATH', 'ROGUE_TEST_ARCHIVE', 'ROGUE_NON_INTERACTIVE', 'ROGUE_BASE_URL', 'ROGUE_API_KEY', 'GROK_HOME', 'CORTEX_HOME', 'SNOWFLAKE_HOME', 'XDG_CONFIG_HOME', 'OPENCODE_CONFIG_DIR', 'PI_CODING_AGENT_DIR'
 function Invoke-Install {
-    param([string]$Installer, [string]$Flags, [switch]$DetectCursor)
+    param([string]$Installer, [string]$Flags, [switch]$DetectCursor, [string[]]$Dirs = @())
     $ErrorActionPreference = 'Continue'
     $h = Join-Path $work ('home-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $h -Force | Out-Null
+    foreach ($d in $Dirs) { New-Item -ItemType Directory -Path (Join-Path $h $d) -Force | Out-Null }
     if ($DetectCursor) { New-Item -ItemType Directory -Path (Join-Path $h '.cursor') -Force | Out-Null }
     $saved = @{}
     foreach ($n in $names) { $saved[$n] = [Environment]::GetEnvironmentVariable($n) }
@@ -161,6 +162,14 @@ Check 'an explicit -Cursor without a pair exits non-zero' $true ($r.Rc -ne 0)
 Check '...never extracts the archive' $false $r.Extracted
 Check '...installs nothing' $false $r.Installed
 Check '...names the refused agent' $true ($r.Out -like '*Rogue was not installed for: Cursor*')
+foreach ($agent in 'Pi', 'OpenCode') {
+    # The install folders each agent's detection accepts.
+    $r = Invoke-Install $noPair $agent -Dirs '.pi/agent', '.config/opencode'
+    Check "an explicit -$agent without a pair exits non-zero" $true ($r.Rc -ne 0)
+    Check '...never extracts the archive' $false $r.Extracted
+    Check '...names the refusal' $true ($r.Out -like "*rogue-plugin-$($agent.ToLowerInvariant()).tar.gz has no pinned SHA-256 in release r2099.01.01*")
+    Check '...names the refused agent' $true ($r.Out -like "*Rogue was not installed for: $agent*")
+}
 $r = Invoke-Install $noPair '' -DetectCursor
 Check 'an auto-detected Cursor without a pair is skipped and the run exits 0' 0 $r.Rc
 Check '...never extracts the archive' $false $r.Extracted
