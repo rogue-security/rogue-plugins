@@ -3,10 +3,10 @@
 .SYNOPSIS
     Rogue Security - one-line installer for Claude Code (Windows).
 .DESCRIPTION
-    iwr -useb https://raw.githubusercontent.com/qualifire-dev/rogue-plugins/main/install.ps1 | iex
+    iwr -useb https://raw.githubusercontent.com/rogue-security/rogue-plugins/main/install.ps1 | iex
 
     With credentials via environment variables (non-interactive):
-    $env:ROGUE_API_KEY='rsk_xxx'; $env:ROGUE_ACTOR_EMAIL='you@co.com'; iwr -useb https://raw.githubusercontent.com/qualifire-dev/rogue-plugins/main/install.ps1 | iex
+    $env:ROGUE_API_KEY='rsk_xxx'; $env:ROGUE_ACTOR_EMAIL='you@co.com'; iwr -useb https://raw.githubusercontent.com/rogue-security/rogue-plugins/main/install.ps1 | iex
     A key passed this way is ignored when C:\ProgramData\rogue\env already holds
     one: that file is read alone.
 
@@ -30,7 +30,8 @@
 .PARAMETER BaseUrl
     Override the API base URL (default: https://api.rogue.security).
 .PARAMETER PluginRepo
-    Marketplace source repo (default: qualifire-dev/rogue-plugins).
+    Marketplace source repo (default: rogue-security/rogue-plugins).
+    A signed copy pins its own release and ignores ROGUE_PLUGIN_VERSION.
 .PARAMETER NonInteractive
     Fail / skip prompts rather than ask for missing values.
 .PARAMETER Claude
@@ -97,6 +98,11 @@ $CopilotMarketplaceName = 'rogue-copilot'
 $PluginName      = 'rogue'
 $EnvFile = Join-Path $env:USERPROFILE '.rogue-env'
 $MachineEnvFile = 'C:\ProgramData\rogue\env'
+# Empty here. The release-signing workflow fills both lines by text substitution, so keep
+# each on its own line. A pinned release beats ROGUE_PLUGIN_VERSION and releases/latest;
+# the hashes are space-separated asset=sha256hex pairs, one per archive the release carries.
+$RoguePinnedRelease = ''
+$RoguePinnedSha256 = ''
 
 # Merge env vars -> params (explicit params win).
 if (-not $ApiKey)     { $ApiKey     = $env:ROGUE_API_KEY }
@@ -104,13 +110,42 @@ if (-not $Email)      { $Email      = $env:ROGUE_ACTOR_EMAIL }
 if (-not $Name)       { $Name       = $env:ROGUE_ACTOR_NAME }
 $BaseUrlExplicit = [bool]$BaseUrl -or [bool]$env:ROGUE_BASE_URL
 if (-not $BaseUrl)    { $BaseUrl    = if ($env:ROGUE_BASE_URL) { $env:ROGUE_BASE_URL } else { $ROGUE_BASE_URL_DEFAULT } }
-if (-not $PluginRepo) { $PluginRepo = if ($env:ROGUE_PLUGIN_REPO) { $env:ROGUE_PLUGIN_REPO } else { 'qualifire-dev/rogue-plugins' } }
+if (-not $PluginRepo) { $PluginRepo = if ($env:ROGUE_PLUGIN_REPO) { $env:ROGUE_PLUGIN_REPO } else { 'rogue-security/rogue-plugins' } }
 if ($env:ROGUE_NON_INTERACTIVE) { $NonInteractive = $true }
 
 function Log  { param([string]$M) Write-Host "-> $M" -ForegroundColor Cyan }
 function Ok   { param([string]$M) Write-Host "v  $M" -ForegroundColor Green }
 function Warn2{ param([string]$M) Write-Host "!  $M" -ForegroundColor Yellow }
 function Die  { param([string]$M) Write-Host "x  $M" -ForegroundColor Red; exit 1 }
+
+function Get-ReleaseAssetUrl {
+    param([string]$Asset)
+    $release = if ($RoguePinnedRelease) { $RoguePinnedRelease } else { $env:ROGUE_PLUGIN_VERSION }
+    if ($release) { return "https://github.com/$PluginRepo/releases/download/$release/$Asset" }
+    return "https://github.com/$PluginRepo/releases/latest/download/$Asset"
+}
+
+# A no-op unless this copy is pinned. Then an archive the pin does not name is refused
+# (a throw, so its agent is skipped) and a hash mismatch stops the whole run: the
+# release or the download has been tampered with.
+function Assert-ReleaseAsset {
+    param([string]$Asset, [string]$Path)
+    if (-not $RoguePinnedRelease) { return }
+    $want = $null
+    foreach ($pair in ($RoguePinnedSha256 -split '\s+')) {
+        $name, $hash = $pair -split '=', 2
+        if ($name -eq $Asset) { $want = $hash }
+    }
+    if (-not $want) {
+        Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+        throw "$Asset has no pinned SHA-256 in release $RoguePinnedRelease - refusing it."
+    }
+    $got = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($got -ne $want.ToLowerInvariant()) {
+        Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+        Die "$Asset does not match the SHA-256 pinned for release $RoguePinnedRelease (expected $want, got $got). Nothing from it was installed."
+    }
+}
 
 # -- Kiro (IDE / CLI / Crew) -----------------------------------------------------
 # Kiro has no plugin CLI and no marketplace (mirrors install.sh). The bridge is
@@ -612,10 +647,18 @@ function Invoke-PluginCli {
     }
 }
 
+# A pinned copy adds the marketplace at the release tag: Claude and Copilot take
+# owner/repo#ref, Codex takes --ref. A marketplace that is already registered keeps the
+# source it was added with; the refresh below then follows that source.
 function Add-AndRefreshMarketplace {
     param([string]$Cli, [string]$RefreshCommand, [string]$Marketplace)
-    Log "Adding marketplace $PluginRepo"
-    Invoke-PluginCli $Cli @('plugin', 'marketplace', 'add', $PluginRepo) | Out-Null
+    $addArgs = @('plugin', 'marketplace', 'add', $PluginRepo)
+    if ($RoguePinnedRelease) {
+        if ($Cli -eq 'codex') { $addArgs += @('--ref', $RoguePinnedRelease) }
+        else { $addArgs[3] = "$PluginRepo#$RoguePinnedRelease" }
+    }
+    Log "Adding marketplace $($addArgs[3..($addArgs.Count - 1)] -join ' ')"
+    Invoke-PluginCli $Cli $addArgs | Out-Null
     $refresh = Invoke-PluginCli $Cli @('plugin', 'marketplace', $RefreshCommand, $Marketplace)
     if ($refresh.ExitCode -eq 0) { Ok 'Marketplace up to date' }
     else { Warn2 "Could not refresh the $Cli marketplace - the plugin may stay at its current version." }
@@ -697,13 +740,14 @@ function Invoke-OpenCodeInstaller {
     # Windows PowerShell 5.1 may still default to TLS 1.0, which GitHub refuses; this also runs before the main TLS setup.
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     $asset = 'rogue-plugin-opencode.tar.gz'
-    $url = if ($env:ROGUE_PLUGIN_VERSION) { "https://github.com/$PluginRepo/releases/download/$($env:ROGUE_PLUGIN_VERSION)/$asset" } else { "https://github.com/$PluginRepo/releases/latest/download/$asset" }
+    $url = Get-ReleaseAssetUrl $asset
     $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("rogue-opencode-" + [System.IO.Path]::GetRandomFileName())
     New-Item -ItemType Directory -Path $tmp -Force | Out-Null
     try {
         Log "Downloading plugin $asset"
         $tarball = Join-Path $tmp 'p.tar.gz'
         Invoke-WebRequest -Uri $url -OutFile $tarball -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
+        Assert-ReleaseAsset $asset $tarball
         & tar -xzf $tarball -C $tmp
         if ($LASTEXITCODE -ne 0) { throw "Could not extract the OpenCode plugin tarball (is 'tar' available?)." }
         & powershell -NoProfile -ExecutionPolicy Bypass -File ([System.IO.Path]::Combine($tmp, 'rogue-plugin-opencode', 'scripts', 'install.ps1')) @Arguments
@@ -802,6 +846,10 @@ if ($hasClaude -and -not (Get-Command git -ErrorAction SilentlyContinue)) {
 
 Configure-Credentials
 
+# Agents installed from a release archive. Auto-detected, a failed install only warns and
+# the agent is skipped; an explicitly requested one fails the run once the rest are done.
+$failed = @()
+
 # Install through each agent's CLI marketplace (cross-platform; same monorepo for
 # both — Claude reads .claude-plugin/marketplace.json, Codex reads
 # .agents/plugins/marketplace.json; marketplace `rogue-marketplace` + plugin
@@ -836,11 +884,7 @@ if ($hasCursor) {
     # Cursor ships dual dispatchers (sh + PowerShell) like Claude/Codex; the runtime
     # is the same shell stack, so no extra prerequisite check beyond tar (below).
     $asset = 'rogue-plugin-cursor.tar.gz'
-    if ($env:ROGUE_PLUGIN_VERSION) {
-        $url = "https://github.com/$PluginRepo/releases/download/$($env:ROGUE_PLUGIN_VERSION)/$asset"
-    } else {
-        $url = "https://github.com/$PluginRepo/releases/latest/download/$asset"
-    }
+    $url = Get-ReleaseAssetUrl $asset
     $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("rogue-cursor-" + [System.IO.Path]::GetRandomFileName())
     New-Item -ItemType Directory -Path $tmp -Force | Out-Null
     # Non-fatal: Cursor is detected from %USERPROFILE%\.cursor (present for nearly
@@ -850,6 +894,7 @@ if ($hasCursor) {
         Log "Downloading plugin $asset"
         $tarball = Join-Path $tmp 'p.tar.gz'
         Invoke-WebRequest -Uri $url -OutFile $tarball -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
+        Assert-ReleaseAsset $asset $tarball
         & tar -xzf $tarball -C $tmp
         if ($LASTEXITCODE -ne 0) { throw "Could not extract the Cursor plugin tarball (is 'tar' available?)." }
         $src = Get-ChildItem -Path $tmp -Recurse -Directory -Filter 'cursor' |
@@ -863,6 +908,7 @@ if ($hasCursor) {
         Ok "Plugin installed -> $dest"
         Warn2 'Fully quit and reopen Cursor, then run /rogue:status to verify.'
     } catch {
+        if ($Cursor) { $failed += 'Cursor' }
         Warn2 "Cursor plugin not installed ($($_.Exception.Message)). If the asset isn't published yet, re-run the installer once it is."
     } finally {
         Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
@@ -879,11 +925,7 @@ if ($hasGemini) {
     Write-Host ""
     Write-Host "Rogue Security - Gemini CLI" -ForegroundColor Cyan
     $asset = 'rogue-plugin-gemini.tar.gz'
-    if ($env:ROGUE_PLUGIN_VERSION) {
-        $url = "https://github.com/$PluginRepo/releases/download/$($env:ROGUE_PLUGIN_VERSION)/$asset"
-    } else {
-        $url = "https://github.com/$PluginRepo/releases/latest/download/$asset"
-    }
+    $url = Get-ReleaseAssetUrl $asset
     $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("rogue-gemini-" + [System.IO.Path]::GetRandomFileName())
     New-Item -ItemType Directory -Path $tmp -Force | Out-Null
     # GEMINI_CLI_TRUST_WORKSPACE=true is Gemini's documented headless bypass for
@@ -898,6 +940,7 @@ if ($hasGemini) {
         Log "Downloading extension $asset"
         $tarball = Join-Path $tmp 'p.tar.gz'
         Invoke-WebRequest -Uri $url -OutFile $tarball -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
+        Assert-ReleaseAsset $asset $tarball
         & tar -xzf $tarball -C $tmp
         if ($LASTEXITCODE -ne 0) { throw "Could not extract the Gemini extension tarball (is 'tar' available?)." }
         $src = Get-ChildItem -Path $tmp -Recurse -File -Filter 'gemini-extension.json' | Select-Object -First 1
@@ -909,6 +952,7 @@ if ($hasGemini) {
         Ok "Extension installed via gemini extensions install"
         Warn2 'Gemini skips untrusted hooks - open /hooks in Gemini CLI and trust the Rogue entries once, then restart Gemini CLI.'
     } catch {
+        if ($Gemini) { $failed += 'Gemini' }
         Warn2 "Gemini extension not installed ($($_.Exception.Message)). If the asset isn't published yet, re-run the installer once it is."
     } finally {
         if ($null -eq $prevGeminiTrust) {
@@ -931,17 +975,14 @@ if ($hasAntigravity) {
     Write-Host ""
     Write-Host "Rogue Security - Google Antigravity" -ForegroundColor Cyan
     $asset = 'rogue-plugin-antigravity.tar.gz'
-    if ($env:ROGUE_PLUGIN_VERSION) {
-        $url = "https://github.com/$PluginRepo/releases/download/$($env:ROGUE_PLUGIN_VERSION)/$asset"
-    } else {
-        $url = "https://github.com/$PluginRepo/releases/latest/download/$asset"
-    }
+    $url = Get-ReleaseAssetUrl $asset
     $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("rogue-antigravity-" + [System.IO.Path]::GetRandomFileName())
     New-Item -ItemType Directory -Path $tmp -Force | Out-Null
     try {
         Log "Downloading plugin $asset"
         $tarball = Join-Path $tmp 'p.tar.gz'
         Invoke-WebRequest -Uri $url -OutFile $tarball -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
+        Assert-ReleaseAsset $asset $tarball
         & tar -xzf $tarball -C $tmp
         if ($LASTEXITCODE -ne 0) { throw "Could not extract the Antigravity plugin tarball (is 'tar' available?)." }
         $src = Get-ChildItem -Path $tmp -Recurse -File -Filter 'plugin.json' |
@@ -986,6 +1027,7 @@ if ($hasAntigravity) {
         }
         Warn2 'Fully quit and reopen Antigravity, then run /rogue:status to verify.'
     } catch {
+        if ($Antigravity) { $failed += 'Antigravity' }
         Warn2 "Antigravity plugin not installed ($($_.Exception.Message)). If the asset isn't published yet, re-run the installer once it is."
     } finally {
         Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
@@ -999,17 +1041,14 @@ if ($hasKiro) {
     Write-Host ""
     Write-Host "Rogue Security - Kiro" -ForegroundColor Cyan
     $asset = 'rogue-plugin-kiro.tar.gz'
-    if ($env:ROGUE_PLUGIN_VERSION) {
-        $url = "https://github.com/$PluginRepo/releases/download/$($env:ROGUE_PLUGIN_VERSION)/$asset"
-    } else {
-        $url = "https://github.com/$PluginRepo/releases/latest/download/$asset"
-    }
+    $url = Get-ReleaseAssetUrl $asset
     $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("rogue-kiro-" + [System.IO.Path]::GetRandomFileName())
     New-Item -ItemType Directory -Path $tmp -Force | Out-Null
     try {
         Log "Downloading plugin $asset"
         $tarball = Join-Path $tmp 'p.tar.gz'
         Invoke-WebRequest -Uri $url -OutFile $tarball -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
+        Assert-ReleaseAsset $asset $tarball
         & tar -xzf $tarball -C $tmp
         if ($LASTEXITCODE -ne 0) { throw "Could not extract the Kiro plugin tarball (is 'tar' available?)." }
         $src = Get-ChildItem -Path $tmp -Recurse -File -Filter 'plugin.json' |
@@ -1025,6 +1064,7 @@ if ($hasKiro) {
         Warn2 'Kiro loads hooks at start: restart the IDE and open a new kiro-cli chat. IDE hooks never run in an untrusted workspace.'
         Log "Verify with: powershell -NoProfile -ExecutionPolicy Bypass -File `"$pluginDir\scripts\status.ps1`""
     } catch {
+        if ($Kiro) { $failed += 'Kiro' }
         Warn2 "Kiro plugin not installed ($($_.Exception.Message)). If the asset isn't published yet, re-run the installer once it is."
     } finally {
         Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
@@ -1037,17 +1077,14 @@ if ($hasMuse) {
     Write-Host ""
     Write-Host "Rogue Security - Muse Code" -ForegroundColor Cyan
     $asset = 'rogue-plugin-muse.tar.gz'
-    if ($env:ROGUE_PLUGIN_VERSION) {
-        $url = "https://github.com/$PluginRepo/releases/download/$($env:ROGUE_PLUGIN_VERSION)/$asset"
-    } else {
-        $url = "https://github.com/$PluginRepo/releases/latest/download/$asset"
-    }
+    $url = Get-ReleaseAssetUrl $asset
     $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("rogue-muse-" + [System.IO.Path]::GetRandomFileName())
     New-Item -ItemType Directory -Path $tmp -Force | Out-Null
     try {
         Log "Downloading plugin $asset"
         $tarball = Join-Path $tmp 'p.tar.gz'
         Invoke-WebRequest -Uri $url -OutFile $tarball -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
+        Assert-ReleaseAsset $asset $tarball
         & tar -xzf $tarball -C $tmp
         if ($LASTEXITCODE -ne 0) { throw "Could not extract the Muse plugin tarball (is 'tar' available?)." }
         $museInstaller = [System.IO.Path]::Combine($tmp, 'rogue-plugin-muse', 'scripts', 'install.ps1')
@@ -1056,6 +1093,7 @@ if ($hasMuse) {
         Ok 'Muse hooks installed'
         Log "Verify with: powershell -NoProfile -ExecutionPolicy Bypass -File `"$env:USERPROFILE\.rogue\plugins\muse\scripts\install.ps1`" -Status"
     } catch {
+        if ($Muse) { $failed += 'Muse' }
         Warn2 "Muse hooks not installed ($($_.Exception.Message)). If the asset isn't published yet, re-run the installer once it is."
     } finally {
         Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
@@ -1067,17 +1105,14 @@ if ($hasCortex) {
     Write-Host ""
     Write-Host "Rogue Security - Cortex Code" -ForegroundColor Cyan
     $asset = 'rogue-plugin-cortex.tar.gz'
-    if ($env:ROGUE_PLUGIN_VERSION) {
-        $url = "https://github.com/$PluginRepo/releases/download/$($env:ROGUE_PLUGIN_VERSION)/$asset"
-    } else {
-        $url = "https://github.com/$PluginRepo/releases/latest/download/$asset"
-    }
+    $url = Get-ReleaseAssetUrl $asset
     $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("rogue-cortex-" + [System.IO.Path]::GetRandomFileName())
     New-Item -ItemType Directory -Path $tmp -Force | Out-Null
     try {
         Log "Downloading plugin $asset"
         $tarball = Join-Path $tmp 'p.tar.gz'
         Invoke-WebRequest -Uri $url -OutFile $tarball -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
+        Assert-ReleaseAsset $asset $tarball
         & tar -xzf $tarball -C $tmp
         if ($LASTEXITCODE -ne 0) { throw "Could not extract the Cortex Code plugin tarball (is 'tar' available?)." }
         $cortexInstaller = [System.IO.Path]::Combine($tmp, 'rogue-plugin-cortex', 'scripts', 'install.ps1')
@@ -1086,7 +1121,7 @@ if ($hasCortex) {
         Ok 'Cortex Code hooks installed'
         Log 'Start a new Cortex Code CLI or Desktop session to verify hooks.'
     } catch {
-        if ($Cortex) { throw }
+        if ($Cortex) { $failed += 'Cortex' }
         Warn2 "Cortex Code hooks not installed ($($_.Exception.Message)). If the asset isn't published yet, re-run the installer once it is."
     } finally {
         Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
@@ -1098,17 +1133,14 @@ if ($hasGrokBuild) {
     Write-Host ""
     Write-Host "Rogue Security - Grok CLI" -ForegroundColor Cyan
     $asset = 'rogue-plugin-grok-build.tar.gz'
-    if ($env:ROGUE_PLUGIN_VERSION) {
-        $url = "https://github.com/$PluginRepo/releases/download/$($env:ROGUE_PLUGIN_VERSION)/$asset"
-    } else {
-        $url = "https://github.com/$PluginRepo/releases/latest/download/$asset"
-    }
+    $url = Get-ReleaseAssetUrl $asset
     $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("rogue-grok-build-" + [System.IO.Path]::GetRandomFileName())
     New-Item -ItemType Directory -Path $tmp -Force | Out-Null
     try {
         Log "Downloading plugin $asset"
         $tarball = Join-Path $tmp 'p.tar.gz'
         Invoke-WebRequest -Uri $url -OutFile $tarball -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
+        Assert-ReleaseAsset $asset $tarball
         & tar -xzf $tarball -C $tmp
         if ($LASTEXITCODE -ne 0) { throw "Could not extract the Grok CLI plugin tarball (is 'tar' available?)." }
         $grokInstaller = [System.IO.Path]::Combine($tmp, 'rogue-plugin-grok-build', 'scripts', 'install.ps1')
@@ -1117,7 +1149,7 @@ if ($hasGrokBuild) {
         Ok 'Grok CLI hooks installed'
         Warn2 'Interactive grok sessions run these hooks only in folders you trust (/hooks-trust); grok -p and your home folder count as trusted.'
     } catch {
-        if ($GrokBuild) { throw }
+        if ($GrokBuild) { $failed += 'GrokBuild' }
         Warn2 "Grok CLI hooks not installed ($($_.Exception.Message)). If the asset isn't published yet, re-run the installer once it is."
     } finally {
         Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
@@ -1129,17 +1161,14 @@ if ($hasPi) {
     Write-Host ""
     Write-Host "Rogue Security - Pi" -ForegroundColor Cyan
     $asset = 'rogue-plugin-pi.tar.gz'
-    if ($env:ROGUE_PLUGIN_VERSION) {
-        $url = "https://github.com/$PluginRepo/releases/download/$($env:ROGUE_PLUGIN_VERSION)/$asset"
-    } else {
-        $url = "https://github.com/$PluginRepo/releases/latest/download/$asset"
-    }
+    $url = Get-ReleaseAssetUrl $asset
     $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("rogue-pi-" + [System.IO.Path]::GetRandomFileName())
     New-Item -ItemType Directory -Path $tmp -Force | Out-Null
     try {
         Log "Downloading plugin $asset"
         $tarball = Join-Path $tmp 'p.tar.gz'
         Invoke-WebRequest -Uri $url -OutFile $tarball -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
+        Assert-ReleaseAsset $asset $tarball
         & tar -xzf $tarball -C $tmp
         if ($LASTEXITCODE -ne 0) { throw "Could not extract the Pi plugin tarball (is 'tar' available?)." }
         $piInstaller = [System.IO.Path]::Combine($tmp, 'rogue-plugin-pi', 'scripts', 'install.ps1')
@@ -1155,7 +1184,7 @@ if ($hasPi) {
         if ($LASTEXITCODE -ne 0) { throw 'the Pi installer failed' }
         Ok 'Pi protected'
     } catch {
-        if ($Pi) { throw }
+        if ($Pi) { $failed += 'Pi' }
         Warn2 "Pi not protected ($($_.Exception.Message)). Re-run with -Pi once fixed."
     } finally {
         Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
@@ -1170,7 +1199,7 @@ if ($hasOpenCode) {
         Invoke-OpenCodeInstaller @()
         Ok 'OpenCode hooks installed'
     } catch {
-        if ($OpenCode) { throw }
+        if ($OpenCode) { $failed += 'OpenCode' }
         Warn2 "OpenCode hooks not installed ($($_.Exception.Message)). If the asset isn't published yet, re-run the installer once it is."
     }
 }
@@ -1194,6 +1223,10 @@ if ($hasCopilot) {
     if ($env:APPDATA -and (Test-Path -LiteralPath (Join-Path $env:APPDATA 'JetBrains'))) {
         Warn2 "In JetBrains, pick Copilot's CLI/Agent provider - the built-in Local agent ignores installed plugins, so Rogue would see nothing."
     }
+}
+
+if ($failed) {
+    Die "Rogue was not installed for: $($failed -join ', '). Other selected agents were processed; fix the errors above and retry."
 }
 
 Write-Host @"
