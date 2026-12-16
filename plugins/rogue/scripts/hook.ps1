@@ -423,6 +423,15 @@ foreach ($f in $credFiles) {
     break
 }
 
+# The native bridge (~/.rogue/bin/rogue-hook) does this script's whole job once it is installed;
+# until then this starts its download and carries on. See scripts/native-bridge.ps1. The 18 s
+# budget sits past the binary's 15 s request timeout and inside the 20 s hook timeout.
+try { . ([scriptblock]::Create((Get-Content -Raw -LiteralPath (Join-Path $pluginRoot 'scripts/native-bridge.ps1') -ErrorAction Stop))) } catch {}
+if (Get-Command Invoke-RogueNativeHandoff -ErrorAction SilentlyContinue) {
+    Invoke-RogueNativeHandoff -Root $pluginRoot -Family claude -Arguments @('claude', $EventName) `
+        -Settings $creds -BudgetMs 18000 -FailOpen '{}'
+}
+
 # Logging is initialised HERE - after the credential files are parsed, so they can
 # relocate the log - but BEFORE the API-key check below, so an unconfigured
 # install still records `outcome=unconfigured`.
@@ -520,6 +529,8 @@ $headers = @{
     'x-rogue-version'     = $pluginVersion
     'x-rogue-agent'       = $installAgent
 }
+# Claude Remote Control session, as hook.sh and the native bridge send it.
+if ($env:CLAUDE_CODE_BRIDGE_SESSION_ID) { $headers['x-rogue-remote-control'] = $env:CLAUDE_CODE_BRIDGE_SESSION_ID }
 $url = "$baseUrl/api/v1/hooks/claude"
 Dbg "POST $url actor=$actorEmail"
 # Send an explicit UTF-8 byte array: Windows PowerShell 5.1's Invoke-WebRequest

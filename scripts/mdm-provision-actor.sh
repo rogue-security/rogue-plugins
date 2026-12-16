@@ -10,7 +10,9 @@
 # The hooks read ONE env file: the first of /etc/rogue/env, <plugin-root>/env,
 # ~/.rogue-env that holds ROGUE_API_KEY, and nothing from the others. So this
 # file must carry the key to be read at all, and once it does it replaces the
-# bundled env entirely — mode and the auto-update pin included.
+# bundled env entirely — mode and ROGUE_AUTO_UPDATE=0 included. Current updaters leave a
+# compiled bundle alone because of its own env file; updaters of older releases stand down only
+# for ROGUE_AUTO_UPDATE=0, so this file always carries it.
 #
 # Usage — env vars (recommended for MDM payloads that substitute their own
 # placeholders for the assigned user):
@@ -32,7 +34,7 @@
 # Optional flags / env vars:
 #   --mode         / ROGUE_PRETOOLUSE_ON_BLOCK   "ask" or "block" (hook default when unset)
 #   --base-url     / ROGUE_BASE_URL              custom Rogue endpoint
-#   --auto-update  / ROGUE_AUTO_UPDATE           0 (default; matches compiled bundles) or 1
+#   --auto-update  (deprecated)                  accepted and ignored; the file always pins 0
 #
 # Must run as root (writes to /etc/rogue/env).
 
@@ -43,7 +45,6 @@ NAME="${ROGUE_ACTOR_NAME:-}"
 KEY="${ROGUE_API_KEY:-}"
 MODE="${ROGUE_PRETOOLUSE_ON_BLOCK:-}"
 BASE_URL="${ROGUE_BASE_URL:-}"
-AUTO_UPDATE="${ROGUE_AUTO_UPDATE:-0}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -52,9 +53,12 @@ while [ $# -gt 0 ]; do
     --key)      KEY="$2"; shift 2 ;;
     --mode)     MODE="$2"; shift 2 ;;
     --base-url) BASE_URL="$2"; shift 2 ;;
-    --auto-update) AUTO_UPDATE="$2"; shift 2 ;;
+    # Older payloads still pass it: ignored, so an updater can never be switched back on here.
+    --auto-update)
+      echo "--auto-update is deprecated and ignored: /etc/rogue/env always carries ROGUE_AUTO_UPDATE=0" >&2
+      shift 2 ;;
     -h|--help)
-      sed -n '2,37p' "$0" 2>/dev/null
+      sed -n '2,39p' "$0" 2>/dev/null
       exit 0
       ;;
     *) echo "Unknown arg: $1" >&2; exit 2 ;;
@@ -68,10 +72,6 @@ done
 case "$MODE" in
   ""|ask|block) ;;
   *) echo "Bad --mode: $MODE (expected: ask|block)" >&2; exit 2 ;;
-esac
-case "$AUTO_UPDATE" in
-  0|1) ;;
-  *) echo "Bad --auto-update: $AUTO_UPDATE (expected: 0|1)" >&2; exit 2 ;;
 esac
 
 [ "$(id -u)" -eq 0 ] || {
@@ -90,7 +90,7 @@ trap 'rm -f "$TMP"' EXIT
   printf 'export ROGUE_ACTOR_NAME=%q\n'  "$NAME"
   [ -n "$MODE" ]     && printf 'export ROGUE_PRETOOLUSE_ON_BLOCK=%q\n' "$MODE"
   [ -n "$BASE_URL" ] && printf 'export ROGUE_BASE_URL=%q\n' "$BASE_URL"
-  printf 'export ROGUE_AUTO_UPDATE=%s\n' "$AUTO_UPDATE"
+  echo 'export ROGUE_AUTO_UPDATE=0'
 } > "$TMP"
 
 # Root-owned, world-readable: the hooks run as each user and must read it. To

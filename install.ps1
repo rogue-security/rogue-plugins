@@ -713,6 +713,51 @@ function Invoke-OpenCodeInstaller {
     }
 }
 
+# The plugin roots this run installed. The native bridge installs from their rogue-hook.json pin.
+$nativeRoots = [System.Collections.Generic.List[string]]::new()
+function Add-NativeRoot { param([string]$Dir) if ($Dir -and (Test-Path -LiteralPath $Dir -PathType Container)) { $nativeRoots.Add($Dir) } }
+# A plugin CLI's cache keeps a directory per version; the install just wrote the newest. Claude Code
+# writes .orphaned_at into a version it replaced, which can leave that directory the newest.
+function Get-NewestDir {
+    param([string]$Dir)
+    Get-ChildItem -LiteralPath $Dir -Directory -ErrorAction SilentlyContinue |
+        Where-Object { -not (Test-Path -LiteralPath (Join-Path $_.FullName '.orphaned_at')) } |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
+}
+
+# Native bridge: installs %USERPROFILE%\.rogue\bin\rogue-hook.exe now, from the rogue-hook.json pin
+# of a plugin this run installed, so the first hook event already runs it. Every plugin of a release
+# carries the same pin, so the first one whose installer makes an attempt will do. Non-fatal: when
+# it fails, the hooks install it on their own.
+function Install-NativeBridge {
+    param([string[]]$Roots)
+    $exe = if ($PSVersionTable.PSVersion.Major -lt 6 -or $IsWindows) { 'rogue-hook.exe' } else { 'rogue-hook' }
+    $nativeExe = [IO.Path]::Combine($env:USERPROFILE, '.rogue', 'bin', $exe)
+    $outcome = [System.IO.Path]::GetTempFileName()
+    foreach ($root in $Roots) {
+        if (-not (Test-Path -LiteralPath (Join-Path $root 'rogue-hook.json') -PathType Leaf)) { continue }
+        $ps1 = [IO.Path]::Combine($root, 'scripts', 'native-bridge-install.ps1')
+        $mjs = [IO.Path]::Combine($root, 'scripts', 'native-bridge-install.mjs')
+        [IO.File]::WriteAllText($outcome, '')
+        $env:ROGUE_NATIVE_BRIDGE_RETRY = '0'
+        $env:ROGUE_NATIVE_BRIDGE_OUTCOME = $outcome
+        $ran = $true
+        if (Test-Path -LiteralPath $ps1 -PathType Leaf) {
+            & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $ps1 $root | Out-Null
+        } elseif ((Test-Path -LiteralPath $mjs -PathType Leaf) -and (Get-Command node -ErrorAction SilentlyContinue)) {
+            & node $mjs $root | Out-Null
+        } else { $ran = $false }
+        Remove-Item Env:ROGUE_NATIVE_BRIDGE_RETRY, Env:ROGUE_NATIVE_BRIDGE_OUTCOME -ErrorAction SilentlyContinue
+        # An installer that stopped before an attempt (another holds the lock) writes no outcome.
+        if ($ran -and ((Get-Item -LiteralPath $outcome).Length -gt 0 -or (Test-Path -LiteralPath $nativeExe -PathType Leaf))) { break }
+    }
+    $result = ([IO.File]::ReadAllText($outcome)).Trim()
+    Remove-Item -LiteralPath $outcome -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $nativeExe -PathType Leaf) { Ok "Native bridge -> $nativeExe" }
+    elseif ($result -match 'not served to this organization') { }
+    elseif ($result) { Warn2 "The native bridge was not installed ($(($result -split ';')[0])); the hooks retry on their own." }
+}
+
 if ($env:ROGUE_INSTALL_LIB_ONLY) { return }
 
 # Managed install, status and uninstall go straight to the OpenCode installer: no key, no other agents.
@@ -813,6 +858,9 @@ if ($hasClaude) {
     Add-AndRefreshMarketplace -Cli 'claude' -RefreshCommand 'update' -Marketplace $MarketplaceName
     Log "Installing plugin $PluginName@$MarketplaceName"
     Update-OrInstallPlugin -Cli 'claude' -PluginSlug "$PluginName@$MarketplaceName"
+    # Claude Code keeps its plugins under CLAUDE_CONFIG_DIR when that is set.
+    $claudeDir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $env:USERPROFILE '.claude' }
+    Add-NativeRoot (Get-NewestDir ([IO.Path]::Combine($claudeDir, 'plugins', 'cache', $MarketplaceName, $PluginName)))
 }
 
 if ($hasCodex) {
@@ -823,6 +871,7 @@ if ($hasCodex) {
     $codexAdd = Invoke-PluginCli 'codex' @('plugin', 'add', "$PluginName@$MarketplaceName")
     if ($codexAdd.ExitCode -ne 0) { Die "codex plugin add failed. Run 'codex plugin add $PluginName@$MarketplaceName' to see the error." }
     Ok 'Plugin installed'
+    Add-NativeRoot (Get-NewestDir ([IO.Path]::Combine($env:USERPROFILE, '.codex', 'plugins', 'cache', $MarketplaceName, $PluginName)))
     Warn2 'Codex skips untrusted hooks - open /hooks in Codex and trust the Rogue entries once.'
 }
 
@@ -861,6 +910,7 @@ if ($hasCursor) {
         New-Item -ItemType Directory -Path $dest -Force | Out-Null
         Copy-Item -Recurse -Force (Join-Path $src.FullName '*') $dest
         Ok "Plugin installed -> $dest"
+        Add-NativeRoot $dest
         Warn2 'Fully quit and reopen Cursor, then run /rogue:status to verify.'
     } catch {
         Warn2 "Cursor plugin not installed ($($_.Exception.Message)). If the asset isn't published yet, re-run the installer once it is."
@@ -907,6 +957,7 @@ if ($hasGemini) {
         $env:GEMINI_CLI_TRUST_WORKSPACE = 'true'
         Install-GeminiExtension $srcDir
         Ok "Extension installed via gemini extensions install"
+        Add-NativeRoot ([IO.Path]::Combine($env:USERPROFILE, '.gemini', 'extensions', $PluginName))
         Warn2 'Gemini skips untrusted hooks - open /hooks in Gemini CLI and trust the Rogue entries once, then restart Gemini CLI.'
     } catch {
         Warn2 "Gemini extension not installed ($($_.Exception.Message)). If the asset isn't published yet, re-run the installer once it is."
@@ -956,6 +1007,7 @@ if ($hasAntigravity) {
         New-Item -ItemType Directory -Path $ideDir -Force | Out-Null
         Copy-Item -Recurse -Force (Join-Path $srcDir '*') $ideDir
         Ok "Plugin installed -> $ideDir"
+        Add-NativeRoot $ideDir
 
         # CLI: native install if `agy` is present, else manual copy if the CLI dir exists.
         #
@@ -1021,6 +1073,7 @@ if ($hasKiro) {
         New-Item -ItemType Directory -Path $pluginDir -Force | Out-Null
         Copy-Item -Recurse -Force (Join-Path $src.Directory.FullName '*') $pluginDir
         Ok "Plugin installed -> $pluginDir"
+        Add-NativeRoot $pluginDir
         Install-KiroHooks -PluginDir $pluginDir -WorkspaceDir (Get-Location).Path
         Warn2 'Kiro loads hooks at start: restart the IDE and open a new kiro-cli chat. IDE hooks never run in an untrusted workspace.'
         Log "Verify with: powershell -NoProfile -ExecutionPolicy Bypass -File `"$pluginDir\scripts\status.ps1`""
@@ -1054,6 +1107,7 @@ if ($hasMuse) {
         & powershell -NoProfile -ExecutionPolicy Bypass -File $museInstaller
         if ($LASTEXITCODE -ne 0) { throw 'the Muse hook installer failed' }
         Ok 'Muse hooks installed'
+        Add-NativeRoot ([IO.Path]::Combine($env:USERPROFILE, '.rogue', 'plugins', 'muse'))
         Log "Verify with: powershell -NoProfile -ExecutionPolicy Bypass -File `"$env:USERPROFILE\.rogue\plugins\muse\scripts\install.ps1`" -Status"
     } catch {
         Warn2 "Muse hooks not installed ($($_.Exception.Message)). If the asset isn't published yet, re-run the installer once it is."
@@ -1084,6 +1138,8 @@ if ($hasCortex) {
         & powershell -NoProfile -ExecutionPolicy Bypass -File $cortexInstaller
         if ($LASTEXITCODE -ne 0) { throw 'the Cortex Code hook installer failed' }
         Ok 'Cortex Code hooks installed'
+        $cortexDir = if ($env:CORTEX_HOME) { $env:CORTEX_HOME } elseif ($env:SNOWFLAKE_HOME) { Join-Path $env:SNOWFLAKE_HOME 'cortex' } else { [IO.Path]::Combine($env:USERPROFILE, '.snowflake', 'cortex') }
+        Add-NativeRoot ([IO.Path]::Combine($cortexDir, 'plugins', 'rogue-security'))
         Log 'Start a new Cortex Code CLI or Desktop session to verify hooks.'
     } catch {
         if ($Cortex) { throw }
@@ -1186,6 +1242,7 @@ if ($hasCopilot) {
     Add-AndRefreshMarketplace -Cli 'copilot' -RefreshCommand 'update' -Marketplace $CopilotMarketplaceName
     Log "Installing plugin $PluginName@$CopilotMarketplaceName"
     Update-OrInstallPlugin -Cli 'copilot' -PluginSlug "$PluginName@$CopilotMarketplaceName"
+    Add-NativeRoot ([IO.Path]::Combine($env:USERPROFILE, '.copilot', 'installed-plugins', $CopilotMarketplaceName, $PluginName))
     Warn2 'Copilot skips untrusted hooks - open /hooks in Copilot CLI and trust the Rogue entries once.'
     # Mirrors install.sh: Rogue reaches JetBrains only through Copilot's
     # CLI/Agent provider. The IDE's built-in "Local" agent runs its own hook
@@ -1195,6 +1252,8 @@ if ($hasCopilot) {
         Warn2 "In JetBrains, pick Copilot's CLI/Agent provider - the built-in Local agent ignores installed plugins, so Rogue would see nothing."
     }
 }
+
+Install-NativeBridge $nativeRoots
 
 Write-Host @"
 

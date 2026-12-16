@@ -62,12 +62,22 @@ run() { # run <manifest-body> [VAR=VALUE ...]
   home="$WORK/home.$$.$RANDOM"
   mkdir -p "$home"
   marker="$home/marker"
+  [ -n "${WITH_BINARY:-}" ] && install_binary "$home"
   env -i PATH="$BIN:$PATH" HOME="$home" MARKER="$marker" \
     MANIFEST_BODY="$body" CLAUDE_CODE_ENTRYPOINT=cli \
     CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT" "$@" \
     "$SH" "$SCRIPT" >/dev/null 2>&1
   LAST_LOG="$home/.rogue/auto-update.log"
   [ -f "$marker" ] && echo ran || echo skipped
+}
+
+# A stub rogue-hook at the fixed path, one the native-bridge hand-off would run. Like the real
+# binary for a command it does not know, it answers {} and exits 0.
+install_binary() { # <home>
+  mkdir -p "$1/.rogue/bin"
+  chmod 755 "$1" "$1/.rogue" "$1/.rogue/bin"
+  printf '#!/bin/sh\necho "$*" > "%s/binary-ran"\necho "{}"\n' "$1" > "$1/.rogue/bin/rogue-hook"
+  chmod 755 "$1/.rogue/bin/rogue-hook"
 }
 
 M() { printf '{"schema":1,"plugins":{"claude":"%s","codex":"1.0.2"}}' "$1"; }
@@ -111,13 +121,34 @@ echo '{"name":"rogue","version":"1.0.28"}' > "$PLUGIN_ROOT/.claude-plugin/plugin
   && ok "unreachable manifest does nothing" \
   || bad "unreachable manifest does nothing" "installer was fetched"
 
-# Opt-outs still hold.
-[ "$(run "$(M 1.0.29)" ROGUE_AUTO_UPDATE=0)" = skipped ] \
-  && ok "ROGUE_AUTO_UPDATE=0 disables the updater" \
-  || bad "ROGUE_AUTO_UPDATE=0 disables the updater" "installer was fetched"
-[ "$(run "$(M 1.0.29)" ROGUE_PLUGIN_VERSION=r2026.08.20)" = skipped ] \
-  && ok "ROGUE_PLUGIN_VERSION pins the install" \
-  || bad "ROGUE_PLUGIN_VERSION pins the install" "installer was fetched"
+# There is no opt-out: the removed flags no longer stop an update.
+[ "$(run "$(M 1.0.29)" ROGUE_AUTO_UPDATE=0)" = ran ] \
+  && ok "ROGUE_AUTO_UPDATE=0 no longer stops the updater" \
+  || bad "ROGUE_AUTO_UPDATE=0 no longer stops the updater" "installer was not fetched"
+[ "$(run "$(M 1.0.29)" ROGUE_PLUGIN_VERSION=r2026.08.20)" = ran ] \
+  && ok "ROGUE_PLUGIN_VERSION no longer stops the updater" \
+  || bad "ROGUE_PLUGIN_VERSION no longer stops the updater" "installer was not fetched"
+# A compiled customer bundle carries its own env file and is replaced by its admin.
+echo 'export ROGUE_API_KEY=bundled' > "$PLUGIN_ROOT/env"
+[ "$(run "$(M 1.0.29)")" = skipped ] \
+  && ok "a compiled bundle is left to its admin" \
+  || bad "a compiled bundle is left to its admin" "installer was fetched"
+rm -f "$PLUGIN_ROOT/env"
+
+# With rogue-hook installed the script still checks for a new plugin version. The binary has no
+# command for that: a hand-off to it answered {} and exited 0, so no update ever ran.
+mkdir -p "$PLUGIN_ROOT/scripts"
+cp "$REPO/plugins/rogue/scripts/native-bridge.sh" "$REPO/plugins/rogue/scripts/env-file.sh" "$PLUGIN_ROOT/scripts/"
+probe="$WORK/home.probe"; mkdir -p "$probe"; install_binary "$probe"
+env -i PATH="$PATH" HOME="$probe" "$SH" -c \
+  '. "$1/scripts/native-bridge.sh"; rogue_native_handoff "$1" claude heartbeat claude' sh "$PLUGIN_ROOT" >/dev/null 2>&1
+[ -f "$probe/binary-ran" ] \
+  && ok "the stub binary is one the hand-off runs" \
+  || bad "the stub binary is one the hand-off runs" "the hand-off did not run it"
+[ "$(WITH_BINARY=1 run "$(M 1.0.29)")" = ran ] \
+  && ok "an installed rogue-hook does not stop the update" \
+  || bad "an installed rogue-hook does not stop the update" "installer was not fetched"
+rm -rf "$PLUGIN_ROOT/scripts"
 
 # hooks-matcher.ts in rogue-ui whitelists our own updater by matching a repo slug
 # AND one of these env markers. Losing either makes Rogue's own hook read as a
