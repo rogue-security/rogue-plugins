@@ -85,7 +85,7 @@ jobs:
           # undiscovered until someone reaches for the harness - which is exactly
           # when they are least able to debug it. The automated suites under tests/
           # are covered by being executed.
-          done < <(git ls-files 'plugins/**/scripts/*.sh' 'install.sh' 'scripts/*.sh' 'scripts/shared/*.sh' 'tests/manual/*.sh')
+          done < <(git ls-files 'plugins/**/scripts/*.sh' 'install.sh' 'scripts/*.sh' 'scripts/shared/*.sh' 'tests/manual/*.sh' 'cursor-cloud/*.sh')
           [ "$fail" = 0 ] || exit 1
 
       - name: Muse, Cortex Code, Grok CLI and Pi hook and installer tests
@@ -99,6 +99,7 @@ jobs:
           pwsh -NoProfile -File tests/test_cortex_ps1.ps1
           pwsh -NoProfile -File tests/test_grok_build_ps1.ps1
           pwsh -NoProfile -File tests/test_opencode_ps1.ps1
+          pwsh -NoProfile -File tests/test_cursor_cloud_ps1.ps1
 
       - name: OpenCode shim and installer tests
         run: |
@@ -133,6 +134,8 @@ jobs:
           TEST_SH=bash bash tests/test_setup_env.sh
           SH=bash bash tests/test_hook_sh_cursor.sh
           TEST_SH=dash bash tests/test_hook_sh_cursor.sh
+          TEST_SH=dash bash tests/test_cursor_cloud_sh.sh
+          TEST_SH=bash bash tests/test_cursor_cloud_sh.sh
           TEST_SH=dash bash tests/test_env_first_found.sh
           TEST_SH=bash bash tests/test_env_first_found.sh
           TEST_SH=dash bash tests/test_managed_hooks.sh
