@@ -1,5 +1,5 @@
 # Hand-off from a script bridge to the native bridge (rogue-hook) - SHARED, dot-sourced by every
-# PowerShell hook, heartbeat, log shipper and updater. Twin of native-bridge.sh; read that file for
+# PowerShell hook, heartbeat and log shipper. Twin of native-bridge.sh; read that file for
 # the contract.
 #
 #   . ([scriptblock]::Create((Get-Content -Raw -LiteralPath (Join-Path $root 'scripts/native-bridge.ps1'))))
@@ -33,7 +33,7 @@ function Get-RogueNativeExe {
 }
 
 # Returns only when the script bridge should keep the job; otherwise relays the binary's stdout,
-# stderr and exit code and exits.
+# stderr and exit code and exits. An exit code rogue-hook never answers with gets $FailOpen and 0.
 function Invoke-RogueNativeHandoff {
     param(
         [string]$Root = '',
@@ -103,10 +103,10 @@ function Invoke-RogueNativeHandoff {
     $answer = New-Object System.IO.MemoryStream
     $copyOut = $proc.StandardOutput.BaseStream.CopyToAsync($answer)
     $copyErr = $proc.StandardError.BaseStream.CopyToAsync($stderr)
-    # Heartbeats, log shipping and updates read no input, and run from a hidden window whose console
+    # Heartbeats and log shipping read no input, and run from a hidden window whose console
     # stdin never ends: the child gets an empty stdin and as long as it needs (they are detached).
     $fed = $true
-    if ($Arguments[0] -in 'heartbeat', 'ship-logs', 'update') {
+    if ($Arguments[0] -in 'heartbeat', 'ship-logs') {
         $proc.StandardInput.Close()
         $BudgetMs = [Math]::Max($BudgetMs, 600000)
     } else {
@@ -123,6 +123,13 @@ function Invoke-RogueNativeHandoff {
     }
     [void]$copyOut.Wait(2000)
     [void]$copyErr.Wait(2000)
+    # rogue-hook exits 0 on every path but a Kiro deny (2). Anything else is a crash (a stack overflow,
+    # an access violation) and its answer is not one: `exit` here ends the agent's PowerShell, so the
+    # `; exit 0` after the loader never runs, and some agents read a non-zero exit as a deny.
+    if (-not ($proc.ExitCode -eq 0 -or ($Family -eq 'kiro' -and $proc.ExitCode -eq 2))) {
+        if ($FailOpen) { [Console]::Out.Write($FailOpen) }
+        exit 0
+    }
     $bytes = $answer.ToArray()
     $stdout.Write($bytes, 0, $bytes.Length)
     $stdout.Flush()

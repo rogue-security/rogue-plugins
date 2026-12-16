@@ -41,6 +41,23 @@ export function nativeDir(settings = {}) {
 
 export const EXE = IS_WIN ? "rogue-hook.exe" : "rogue-hook";
 
+export const ATTEMPT_STAMP = path.join(HOME, ".rogue", ".native-bridge-attempt");
+
+// True while the last install attempt (the stamp holds its epoch second) is younger than
+// ROGUE_NATIVE_BRIDGE_RETRY seconds (default 900; a numeric zero lets every attempt run).
+export function attemptIsRecent() {
+  const raw = process.env.ROGUE_NATIVE_BRIDGE_RETRY ?? "900";
+  const retry = /^[0-9]{1,9}$/.test(raw) ? Number(raw) : 900;
+  if (retry <= 0) return false;
+  try {
+    const last = fs.readFileSync(ATTEMPT_STAMP, "utf8").split("\n")[0].trim();
+    const now = Math.floor(Date.now() / 1000);
+    return /^[0-9]{1,18}$/.test(last) && Number(last) <= now && now - Number(last) < retry;
+  } catch {
+    return false; // no stamp yet
+  }
+}
+
 function runnable(file) {
   try {
     if (!fs.statSync(file).isFile()) return false;
@@ -90,7 +107,8 @@ export function nativeHandoff(root, family, args, { settings = {}, budgetMs = 18
 
   if (!runnable(bin)) {
     const installer = path.join(root, "scripts", "native-bridge-install.mjs");
-    if (pinnedVersion(root) && fs.existsSync(installer)) {
+    // Inside the retry interval the installer would stand down at once: do not start a Node for it.
+    if (pinnedVersion(root) && fs.existsSync(installer) && !attemptIsRecent()) {
       try {
         spawn(process.execPath, [installer, root], {
           detached: true,
@@ -117,6 +135,10 @@ export function nativeHandoff(root, family, args, { settings = {}, budgetMs = 18
   });
   // Never ran (vanished or not executable since the check): the script keeps the job.
   if (r.error && !r.pid) return;
+  // Killed by the system, not by the budget below (that sets r.error): anti-tamper or macOS refused
+  // the launch, as in native-bridge.sh. 126 and 127, which rogue-hook never exits with, are a refused
+  // launch there too.
+  if (!r.error && (r.signal === "SIGKILL" || r.status === 126 || r.status === 127)) return;
   if (r.error || r.status === null) {
     writeAll(1, Buffer.from(failOpen));
     process.exit(0);

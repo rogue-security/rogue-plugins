@@ -62,10 +62,12 @@ fs.writeFileSync(
 );
 
 // Stub binary: answers --version, echoes its arguments, the plugin root and stdin as the answer, and
-// exits with STUB_EXIT after writing "stub-stderr" when that is set.
+// exits with STUB_EXIT after writing "stub-stderr" when that is set. STUB_KILL kills it at launch,
+// as anti-tamper does.
 function stub(version) {
   blob = Buffer.from(
     `#!/bin/sh\n[ "$1" = --version ] && { echo "rogue-hook ${version}"; exit 0; }\n` +
+      `[ -n "$STUB_KILL" ] && kill -9 $$\n` +
       `[ -n "$STUB_SLEEP" ] && sleep "$STUB_SLEEP"\n` +
       `printf '{"native":"%s root=%s","stdin":%s}' "$*" "$ROGUE_PLUGIN_ROOT" "$(cat)"\n` +
       `[ -n "$STUB_EXIT" ] && { printf stub-stderr >&2; exit "$STUB_EXIT"; }\nexit 0\n`,
@@ -193,6 +195,17 @@ test("a binary that outlives the budget is killed and the fail-open answer writt
   assert.equal(r.out, "{}");
   assert.equal(r.code, 0);
   assert.ok(Date.now() - started < 4000, "the budget bounds the wait");
+});
+
+test("a binary the system kills or refuses at launch leaves the job to the script", posix, async () => {
+  const code = `import { nativeHandoff } from ${JSON.stringify(script("native-bridge.mjs"))};
+    nativeHandoff(${JSON.stringify(PLUGIN)}, "gemini", ["gemini", "BeforeTool"], { failOpen: "{}" });
+    process.stdout.write("script kept the job");`;
+  for (const env of [{ STUB_KILL: "1" }, { STUB_EXIT: "126" }, { STUB_EXIT: "127" }]) {
+    const r = await run(["--input-type=module", "-e", code], { env });
+    assert.equal(r.out, "script kept the job", JSON.stringify(env));
+    assert.equal(r.code, 0);
+  }
 });
 
 test("a binary another user could replace never runs", posix, async () => {
@@ -362,6 +375,26 @@ test("a binary that reports another version is not installed", posix, async () =
 test("a failed attempt is not retried inside the retry interval", posix, async () => {
   await install({ ROGUE_NATIVE_BRIDGE_RETRY: "900" });
   assert.deepEqual(requests, []);
+});
+
+test("the hand-off starts no installer inside the retry interval", posix, async () => {
+  fs.rmSync(BIN, { force: true });
+  pin("0.1.0", sha(blob));
+  const installer = script("native-bridge-install.mjs");
+  const original = fs.readFileSync(installer);
+  const marker = path.join(WORK, "installer-started");
+  fs.writeFileSync(installer, `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(marker)}, "");\n`);
+  try {
+    fs.writeFileSync(path.join(HOME, ".rogue", ".native-bridge-attempt"), `${Math.floor(Date.now() / 1000)}\n`);
+    assert.equal((await hook("BeforeTool", "{}", { ROGUE_API_KEY: "", ROGUE_NATIVE_BRIDGE_RETRY: "900" })).out, "{}");
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(fs.existsSync(marker), false, "no installer inside the interval");
+    await hook("BeforeTool", "{}", { ROGUE_API_KEY: "", ROGUE_NATIVE_BRIDGE_RETRY: "0" });
+    assert.ok(await until(() => fs.existsSync(marker)), "an installer outside it");
+  } finally {
+    fs.writeFileSync(installer, original);
+    fs.rmSync(marker, { force: true });
+  }
 });
 
 test("the route's two 404s: an organization it does not serve, and a release it does not have", posix, async () => {

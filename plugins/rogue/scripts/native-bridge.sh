@@ -1,6 +1,6 @@
 #!/bin/sh
 # Hand-off from a script bridge to the native bridge (rogue-hook) - SHARED, sourced by every
-# sh-side hook, heartbeat, log shipper and updater.
+# sh-side hook, heartbeat and log shipper.
 #
 #   . "$PLUGIN_ROOT/scripts/native-bridge.sh"
 #   rogue_native_handoff "$PLUGIN_ROOT" claude claude "$EVENT"
@@ -42,6 +42,20 @@ rogue_native_pinned_version() { # <plugin-root>
 
 rogue_native_dir() {
   printf '%s' "${ROGUE_NATIVE_BRIDGE_DIR:-$HOME/.rogue/bin}"
+}
+
+# True while the last install attempt (~/.rogue/.native-bridge-attempt holds its epoch second) is
+# younger than ROGUE_NATIVE_BRIDGE_RETRY seconds (default 900; a numeric zero lets every attempt run).
+rogue_native_attempt_is_recent() {
+  _rn_retry="${ROGUE_NATIVE_BRIDGE_RETRY:-900}"
+  case "$_rn_retry" in ''|*[!0-9]*) _rn_retry=900 ;; esac
+  [ "${#_rn_retry}" -gt 9 ] && _rn_retry=900
+  [ "$_rn_retry" -gt 0 ] && [ -r "$HOME/.rogue/.native-bridge-attempt" ] || return 1
+  _rn_last="$(head -n 1 "$HOME/.rogue/.native-bridge-attempt" 2>/dev/null | tr -d '[:space:]')"
+  case "$_rn_last" in ''|*[!0-9]*) return 1 ;; esac
+  [ "${#_rn_last}" -le 18 ] || return 1
+  _rn_now="$(date -u +%s)"
+  [ "$_rn_last" -le "$_rn_now" ] && [ $((_rn_now - _rn_last)) -lt "$_rn_retry" ]
 }
 
 # rogue_native_handoff <plugin-root> <family> <rogue-hook args...>
@@ -107,6 +121,8 @@ rogue_native_handoff() {
     exit "$_rn_status"
   fi
   [ "$_rn_managed" = 1 ] && return 0
+  # Inside the retry interval the installer would stand down at once: do not start it.
+  rogue_native_attempt_is_recent && return 0
   if [ -n "$(rogue_native_pinned_version "$_rn_root")" ] && [ -r "$_rn_root/scripts/native-bridge-install.sh" ]; then
     ( nohup sh "$_rn_root/scripts/native-bridge-install.sh" "$_rn_root" \
         </dev/null >/dev/null 2>&1 & ) 2>/dev/null

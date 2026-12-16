@@ -50,7 +50,8 @@ if (-not $onWindows) { & chmod 600 (Join-Path $sbHome '.rogue-env') }
 
 # The stub answers --version (never, with STUB_HANG), echoes its arguments, ROGUE_PLUGIN_ROOT and
 # stdin, writes "err" to stderr and exits 2 when the first argument is "kiro" (the one family that
-# denies by exit code). With STUB_SLEEP=<s> it first writes half an answer and sleeps.
+# denies by exit code). With STUB_SLEEP=<s> it first writes half an answer and sleeps; with
+# STUB_EXIT=<n> it exits n after answering, as a crash would.
 function New-Stub {
     param([string]$Version)
     $blob = Join-Path $srv 'blob'
@@ -73,7 +74,8 @@ public static class Stub {
         var head = Encoding.UTF8.GetBytes("{\"native\":\"" + string.Join(" ", a) + " root=" + Environment.GetEnvironmentVariable("ROGUE_PLUGIN_ROOT").Replace("\\", "/") + "\",\"stdin\":");
         o.Write(head, 0, head.Length); var b = input.ToArray(); o.Write(b, 0, b.Length); o.WriteByte(125); o.Flush();
         if (a.Length > 0 && a[0] == "kiro") { Console.Error.Write("err"); return 2; }
-        return 0;
+        var code = Environment.GetEnvironmentVariable("STUB_EXIT");
+        return string.IsNullOrEmpty(code) ? 0 : int.Parse(code);
     }
 }
 "@
@@ -85,7 +87,7 @@ public static class Stub {
             "[ `"`$1`" = --version ] && { echo `"rogue-hook $Version`"; exit 0; }`n" +
             "[ -n `"`$STUB_SLEEP`" ] && { printf '{`"partial`":'; sleep `"`$STUB_SLEEP`"; }`n" +
             "printf '{`"native`":`"%s %s root=%s`",`"stdin`":%s}' `"`$1`" `"`$2`" `"`$ROGUE_PLUGIN_ROOT`" `"`$(cat)`"`n" +
-            "[ `"`$1`" = kiro ] && { printf err >&2; exit 2; }`nexit 0`n"
+            "[ `"`$1`" = kiro ] && { printf err >&2; exit 2; }`nexit `"`${STUB_EXIT:-0}`"`n"
         [IO.File]::WriteAllText($blob, $sh)
     }
 }
@@ -187,6 +189,13 @@ try {
     $r = Invoke-Handoff @('claude', 'PreToolUse') '{}' @{ STUB_SLEEP = '5' } -BudgetMs 1500
     Check 'fail-open answer alone' '{}' $r.Out
     Check 'exit 0' 0 $r.Code
+
+    Write-Host 'a crash: an exit code rogue-hook never answers with gets the fail-open answer and 0'
+    $r = Invoke-Handoff @('claude', 'PreToolUse') '{}' @{ STUB_EXIT = '3' }
+    Check 'fail-open answer, not the crashed one' '{}' $r.Out
+    Check 'exit 0 after a crash' 0 $r.Code
+    $r = Invoke-Handoff @('kiro', 'PreToolUse') '{}' @{ STUB_EXIT = '3' }
+    Check 'a Kiro deny still exits 2' 2 $r.Code
 
     Write-Host 'ROGUE_NATIVE_BRIDGE_DIR from the env file in use'
     $empty = Join-Path $work 'empty'

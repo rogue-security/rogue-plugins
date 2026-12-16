@@ -258,6 +258,18 @@ echo "a failed attempt is not retried inside the retry interval"
 install ROGUE_NATIVE_BRIDGE_RETRY=900
 check "no request" "" "$(cat "$SRV/requests")"
 
+echo "the hand-off starts no installer inside the retry interval"
+cp "$PLUGIN/scripts/native-bridge-install.sh" "$WORK/installer.orig"
+printf '#!/bin/sh\n: > "%s"\n' "$WORK/installer-started" > "$PLUGIN/scripts/native-bridge-install.sh"
+started() { [ -e "$WORK/installer-started" ] && echo yes || echo no; }
+check "the script answers" "{}" "$(hook PreToolUse '{}' ROGUE_API_KEY='' ROGUE_NATIVE_BRIDGE_RETRY=900)"
+sleep 0.5
+check "no installer inside the interval" "no" "$(started)"
+hook PreToolUse '{}' ROGUE_API_KEY='' ROGUE_NATIVE_BRIDGE_RETRY=0 >/dev/null
+for _ in $(seq 1 50); do [ "$(started)" = yes ] && break; sleep 0.1; done
+check "an installer outside it" "yes" "$(started)"
+cp "$WORK/installer.orig" "$PLUGIN/scripts/native-bridge-install.sh"
+
 echo "a binary that never answers --version is killed and not installed"
 stub 0.5.0
 pin 0.5.0 "$(sha "$SRV/blob")"

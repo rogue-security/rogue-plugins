@@ -19,7 +19,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { HOME, IS_WIN, dirChainIsProtected, inUserRoot, loadEnvFiles, nativePathIsProtected } from "./shared.mjs";
-import { EXE, nativeDir, pinnedVersion } from "./native-bridge.mjs";
+import { ATTEMPT_STAMP, EXE, attemptIsRecent, nativeDir, pinnedVersion } from "./native-bridge.mjs";
 
 const ROOT = process.argv[2] || "";
 const now = () => Math.floor(Date.now() / 1000);
@@ -132,17 +132,8 @@ async function main() {
   const unsafe = () => giveUp(`${dir} is not protected from other users`);
   if (!nativePathIsProtected(dest)) unsafe();
 
-  const stamp = path.join(HOME, ".rogue", ".native-bridge-attempt");
-  const raw = process.env.ROGUE_NATIVE_BRIDGE_RETRY ?? "900";
-  const retry = /^[0-9]{1,9}$/.test(raw) ? Number(raw) : 900;
-  if (retry > 0) {
-    try {
-      const last = fs.readFileSync(stamp, "utf8").split("\n")[0].trim();
-      if (/^[0-9]{1,18}$/.test(last) && Number(last) <= now() && now() - Number(last) < retry) return;
-    } catch {
-      /* no stamp yet */
-    }
-  }
+  const stamp = ATTEMPT_STAMP;
+  if (attemptIsRecent()) return;
   try {
     fs.writeFileSync(stamp, `${now()}\n`);
   } catch {

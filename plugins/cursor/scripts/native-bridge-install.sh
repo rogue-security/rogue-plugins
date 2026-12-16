@@ -79,17 +79,7 @@ unsafe() { say "$DIR is not protected from other users; the script bridge handle
 rogue_nearest_dir_is_protected "$DEST" || unsafe
 
 STAMP="$HOME/.rogue/.native-bridge-attempt"
-RETRY="${ROGUE_NATIVE_BRIDGE_RETRY:-900}"
-case "$RETRY" in ''|*[!0-9]*) RETRY=900 ;; esac
-[ "${#RETRY}" -gt 9 ] && RETRY=900
-if [ "$RETRY" -gt 0 ] && [ -r "$STAMP" ]; then
-  LAST="$(head -n 1 "$STAMP" 2>/dev/null | tr -d '[:space:]')"
-  NOW="$(date -u +%s)"
-  case "$LAST" in ''|*[!0-9]*) LAST="" ;; esac
-  if [ -n "$LAST" ] && [ "${#LAST}" -le 18 ] && [ "$LAST" -le "$NOW" ] && [ $((NOW - LAST)) -lt "$RETRY" ]; then
-    exit 0
-  fi
-fi
+rogue_native_attempt_is_recent && exit 0
 date -u +%s > "$STAMP" 2>/dev/null
 
 pinned() { sed -n "s/^[[:space:]]*\"$1\"[[:space:]]*:[[:space:]]*\"\([0-9a-f]*\)\".*/\1/p" "$ROOT/rogue-hook.json" 2>/dev/null | head -n 1; }
