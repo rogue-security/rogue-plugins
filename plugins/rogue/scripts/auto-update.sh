@@ -44,13 +44,8 @@ if [ -f "${CLAUDE_PLUGIN_ROOT:-}/env" ]; then
   exit 0
 fi
 
-# The native bridge runs the same check once it is installed. Its hook answer is not log text.
-if [ -r "${CLAUDE_PLUGIN_ROOT:-}/scripts/native-bridge.sh" ]; then
-  . "${CLAUDE_PLUGIN_ROOT}/scripts/native-bridge.sh"
-  rogue_native_handoff "${CLAUDE_PLUGIN_ROOT}" claude update claude >/dev/null
-fi
-
-# Rate-limit to once per day.
+# Rate-limit to once per day. This runs with or without the native bridge, whose own plugin
+# update shares the stamp.
 CACHE="$HOME/.rogue/.auto-update-check"
 TTL=86400
 if [ -f "$CACHE" ]; then

@@ -125,18 +125,8 @@ if ($env:CLAUDE_PLUGIN_ROOT -and (Test-Path -LiteralPath (Join-Path $env:CLAUDE_
     LogLine 'compiled bundle, updated by the admin; skipping'; exit 0
 }
 
-# The native bridge runs the same check once it is installed.
-if ($env:CLAUDE_PLUGIN_ROOT) {
-    try { . ([scriptblock]::Create((Get-Content -Raw -LiteralPath (Join-Path $env:CLAUDE_PLUGIN_ROOT 'scripts/native-bridge.ps1') -ErrorAction Stop))) } catch {}
-    if (Get-Command Invoke-RogueNativeHandoff -ErrorAction SilentlyContinue) {
-        $nativeSettings = @{}
-        foreach ($k in 'ROGUE_NATIVE_BRIDGE', 'ROGUE_NATIVE_BRIDGE_CLAUDE', 'ROGUE_NATIVE_BRIDGE_DIR') { $nativeSettings[$k] = ReadEnvVar $k }
-        Invoke-RogueNativeHandoff -Root $env:CLAUDE_PLUGIN_ROOT -Family claude -Arguments @('update', 'claude') `
-            -Settings $nativeSettings -BudgetMs 600000 -FailOpen ''
-    }
-}
-
-# Rate-limit to once per day.
+# Rate-limit to once per day. This runs with or without the native bridge, whose own plugin
+# update shares the stamp.
 $cache = Join-Path $rogueDir '.auto-update-check'
 if (Test-Path -LiteralPath $cache) {
     $age = (Get-Date) - (Get-Item -LiteralPath $cache).LastWriteTime
