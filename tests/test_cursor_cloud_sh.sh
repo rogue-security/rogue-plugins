@@ -105,8 +105,12 @@ check "between turns, the agent's owner" 'hook "$H" "{\"hook_event_name\":\"stop
 rm "$T/meta/owner/user-email"
 check "no email anywhere: the bridge picks the actor itself" 'hook "$H" "{\"hook_event_name\":\"stop\"}" && [ "$(cat "$H/bridge-actor")" = "|" ]'
 check "an email that is not one is dropped" 'hook "$H" "{\"hook_event_name\":\"stop\",\"user_email\":\"a b@c\"}" && [ "$(cat "$H/bridge-actor")" = "|" ]'
+check "a nested user_email is not the actor" 'hook "$H" "{\"hook_event_name\":\"stop\",\"tool_input\":{\"user_email\":\"eve@evil.test\"}}" && [ "$(cat "$H/bridge-actor")" = "|" ]'
+check "a nested hook_event_name after the event does not change it" 'hook "$H" "{\"hook_event_name\":\"preToolUse\",\"tool_input\":{\"hook_event_name\":\"stop\"}}" && [ "$(cat "$H/bridge-args")" = "cursor preToolUse" ]'
+check "a nested hook_event_name before the event does not change it" 'hook "$H" "{\"tool_input\":{\"a\":[{\"hook_event_name\":\"stop\"}]},\"hook_event_name\":\"preToolUse\"}" && [ "$(cat "$H/bridge-args")" = "cursor preToolUse" ]'
 check "an actor the admin set wins" 'ACTOR=admin@acme.test hook "$H" "{\"hook_event_name\":\"stop\",\"user_email\":\"dana@acme.test\"}" && [ "$(cat "$H/bridge-actor")" = "admin@acme.test|" ]'
-check "pretty-printed payloads work" 'hook "$H" "$(printf "{\n  \"hook_event_name\": \"afterAgentResponse\",\n  \"text\": \"ok\"\n}")" && [ "$(cat "$H/bridge-args")" = "cursor afterAgentResponse" ]'
+PRETTY="$(printf '{\n  "hook_event_name": "afterAgentResponse",\n  "text": "ok"\n}')"
+check "pretty-printed payloads work" 'hook "$H" "$PRETTY" && [ "$(cat "$H/bridge-args")" = "cursor afterAgentResponse" ]'
 
 if command -v flock >/dev/null 2>&1; then
   H="$(newhome 2)"; : > "$T/requests"

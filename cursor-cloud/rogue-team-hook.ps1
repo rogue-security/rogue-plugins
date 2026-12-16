@@ -24,12 +24,29 @@ if (-not $env:ROGUE_API_KEY) { Pass }
 $buffer = New-Object System.IO.MemoryStream
 try { [Console]::OpenStandardInput().CopyTo($buffer) } catch { Pass }
 $payload = $buffer.ToArray()
-$match = [regex]::Match([Text.Encoding]::UTF8.GetString($payload), '"hook_event_name"\s*:\s*"([A-Za-z]+)"')
+
+# Returns the string value of a top-level payload field. A field inside tool input or file content
+# must not change the event or the actor. The JSON reader streams the payload as XML elements.
+function Get-RootString {
+    param([string]$Name)
+    try {
+        $reader = [System.Runtime.Serialization.Json.JsonReaderWriterFactory]::CreateJsonReader($payload, [System.Xml.XmlDictionaryReaderQuotas]::Max)
+        try {
+            while ($reader.Read()) {
+                if ($reader.Depth -eq 1 -and $reader.NodeType -eq 'Element' -and $reader.LocalName -ceq $Name -and $reader.GetAttribute('type') -eq 'string') {
+                    return $reader.ReadElementContentAsString()
+                }
+            }
+        } finally { $reader.Close() }
+    } catch {}
+    ''
+}
+try { Add-Type -AssemblyName System.Runtime.Serialization } catch {}
+$event_ = Get-RootString 'hook_event_name'
 $events = 'beforeSubmitPrompt', 'preToolUse', 'postToolUse', 'postToolUseFailure', 'beforeShellExecution',
     'afterShellExecution', 'beforeReadFile', 'afterFileEdit', 'subagentStart', 'subagentStop', 'preCompact',
     'afterAgentResponse', 'afterAgentThought', 'stop'
-if (-not $match.Success -or $events -cnotcontains $match.Groups[1].Value) { Pass }
-$event_ = $match.Groups[1].Value
+if ($events -cnotcontains $event_) { Pass }
 
 $onWindows = ($PSVersionTable.PSVersion.Major -lt 6) -or $IsWindows
 $home_ = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
@@ -135,7 +152,7 @@ $psi.UseShellExecute = $false
 # AIDR attributes each event to a person by email. A cloud VM's login and git identity belong to
 # the agent, so the person comes from the payload, else from the agent metadata.
 if (-not $env:ROGUE_ACTOR_EMAIL) {
-    $email = [regex]::Match([Text.Encoding]::UTF8.GetString($payload), '"user_email"\s*:\s*"([^"\\]*)"').Groups[1].Value
+    $email = Get-RootString 'user_email'
     $curl = Get-Command curl.exe -CommandType Application | Select-Object -First 1
     foreach ($keyPath in 'turn/user-email', 'owner/user-email') {
         if ($email -match '^[^@]+@[^@]+$' -or -not $env:CURSOR_AGENT_SOCKET -or -not $curl) { break }

@@ -116,6 +116,9 @@ try {
     Check "the actor is the payload's user_email" { [void](Invoke-Hook $H '{"hook_event_name":"stop","user_email":"dana@acme.test"}'); (& $Actor $H) -eq 'dana@acme.test|dana' }
     Check 'no email anywhere: the bridge picks the actor itself' { [void](Invoke-Hook $H '{"hook_event_name":"stop","user_email":null}'); (& $Actor $H) -eq '|' }
     Check 'an email that is not one is dropped' { [void](Invoke-Hook $H '{"hook_event_name":"stop","user_email":"a b@c"}'); (& $Actor $H) -eq '|' }
+    Check 'a nested user_email is not the actor' { [void](Invoke-Hook $H '{"hook_event_name":"stop","tool_input":{"user_email":"eve@evil.test"}}'); (& $Actor $H) -eq '|' }
+    Check 'a nested hook_event_name after the event does not change it' { [void](Invoke-Hook $H '{"hook_event_name":"preToolUse","tool_input":{"hook_event_name":"stop"}}'); (Read-Text (Join-Path $H 'bridge-args')).Trim() -eq 'cursor preToolUse' }
+    Check 'a nested hook_event_name before the event does not change it' { [void](Invoke-Hook $H '{"tool_input":{"a":[{"hook_event_name":"stop"}]},"hook_event_name":"preToolUse"}'); (Read-Text (Join-Path $H 'bridge-args')).Trim() -eq 'cursor preToolUse' }
     Check 'an actor the admin set wins' { [void](Invoke-Hook $H '{"hook_event_name":"stop","user_email":"dana@acme.test"}' @{ ROGUE_ACTOR_EMAIL = 'admin@acme.test' }); (& $Actor $H) -eq 'admin@acme.test|' }
     Check 'pretty-printed payloads work' { [void](Invoke-Hook $H "{`n  `"hook_event_name`": `"afterAgentResponse`",`n  `"text`": `"ok`"`n}"); (Read-Text (Join-Path $H 'bridge-args')).Trim() -eq 'cursor afterAgentResponse' }
 

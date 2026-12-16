@@ -26,7 +26,20 @@ pass() { printf '{}'; exit 0; }
 [ -n "${ROGUE_API_KEY:-}" ] && [ -n "${HOME:-}" ] || pass
 
 PAYLOAD="$(cat)"
-EVENT="$(printf '%s' "$PAYLOAD" | sed -n 's/.*"hook_event_name"[[:space:]]*:[[:space:]]*"\([A-Za-z]*\)".*/\1/p' | head -n 1)"
+# Prints the string value of a top-level payload field. A field inside tool input or file content
+# must not change the event or the actor. Escaped characters are removed first, so every quote
+# left starts or ends a string, and raw newlines can only be whitespace in valid JSON.
+root_string() {
+  printf '%s' "$PAYLOAD" | LC_ALL=C awk -v want="$1" 'BEGIN { RS = "\001" } {
+    gsub(/[\r\n]/, " "); gsub(/\\\\/, ""); gsub(/\\"/, "")
+    n = split($0, part, "\"")
+    for (k = 1; k <= n; k++) {
+      if (k % 2) { t = part[k]; depth += gsub(/[{[]/, "", t); depth -= gsub(/[]}]/, "", t) }
+      else if (depth == 1 && k > 2 && part[k - 2] == want && part[k - 1] ~ /^[ \t]*:[ \t]*$/) { print part[k]; exit }
+    }
+  }'
+}
+EVENT="$(root_string hook_event_name)"
 case "$EVENT" in
   beforeSubmitPrompt|preToolUse|postToolUse|postToolUseFailure|beforeShellExecution|afterShellExecution|\
   beforeReadFile|afterFileEdit|subagentStart|subagentStop|preCompact|afterAgentResponse|afterAgentThought|stop) ;;
@@ -93,7 +106,7 @@ fi
 # AIDR attributes each event to a person by email. A cloud VM's login and git identity belong to
 # the agent, so the person comes from the payload, else from the agent metadata.
 if [ -z "${ROGUE_ACTOR_EMAIL:-}" ]; then
-  ROGUE_ACTOR_EMAIL="$(printf '%s' "$PAYLOAD" | sed -n 's/.*"user_email"[[:space:]]*:[[:space:]]*"\([^"\\]*\)".*/\1/p' | head -n 1)"
+  ROGUE_ACTOR_EMAIL="$(root_string user_email)"
   for KEY_PATH in turn/user-email owner/user-email; do
     case "$ROGUE_ACTOR_EMAIL" in ?*@?*) break ;; esac
     ROGUE_ACTOR_EMAIL="$(curl -s --max-time 2 --unix-socket "${CURSOR_AGENT_SOCKET:-/run/cursor/api.sock}" \
