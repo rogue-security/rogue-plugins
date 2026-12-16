@@ -976,7 +976,7 @@ install_claude() {
     esac
   fi
   claude_install_plugin
-  native_root "$(newest_dir "$HOME/.claude/plugins/cache/$MARKETPLACE_NAME/$PLUGIN_NAME")"
+  native_root "$(newest_dir "$CONFIG_DIR/plugins/cache/$MARKETPLACE_NAME/$PLUGIN_NAME")"
   configure_statusline
 }
 
@@ -1326,8 +1326,18 @@ cortex_detected() { [ -d "/Applications/Cortex Code.app" ] || [ -d "${CORTEX_HOM
 NATIVE_ROOTS=""
 native_root() { [ -n "$1" ] && [ -d "$1" ] && NATIVE_ROOTS="${NATIVE_ROOTS}$1
 "; return 0; }
-# A plugin CLI's cache keeps a directory per version; the install just wrote the newest.
-newest_dir() { ls -td "$1"/*/ 2>/dev/null | head -n 1 | sed 's:/$::'; }
+# A plugin CLI's cache keeps a directory per version; the install just wrote the newest. Claude Code
+# writes .orphaned_at into a version it replaced, which can leave that directory the newest.
+newest_dir() {
+  local d
+  while IFS= read -r d; do
+    d="${d%/}"
+    [ -n "$d" ] || continue
+    [ -e "$d/.orphaned_at" ] || { printf '%s\n' "$d"; return 0; }
+  done <<EOF_DIRS
+$(ls -td "$1"/*/ 2>/dev/null)
+EOF_DIRS
+}
 
 install_native_bridge() {
   local root outcome

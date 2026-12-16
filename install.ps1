@@ -716,8 +716,14 @@ function Invoke-OpenCodeInstaller {
 # The plugin roots this run installed. The native bridge installs from their rogue-hook.json pin.
 $nativeRoots = [System.Collections.Generic.List[string]]::new()
 function Add-NativeRoot { param([string]$Dir) if ($Dir -and (Test-Path -LiteralPath $Dir -PathType Container)) { $nativeRoots.Add($Dir) } }
-# A plugin CLI's cache keeps a directory per version; the install just wrote the newest.
-function Get-NewestDir { param([string]$Dir) Get-ChildItem -LiteralPath $Dir -Directory -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName }
+# A plugin CLI's cache keeps a directory per version; the install just wrote the newest. Claude Code
+# writes .orphaned_at into a version it replaced, which can leave that directory the newest.
+function Get-NewestDir {
+    param([string]$Dir)
+    Get-ChildItem -LiteralPath $Dir -Directory -ErrorAction SilentlyContinue |
+        Where-Object { -not (Test-Path -LiteralPath (Join-Path $_.FullName '.orphaned_at')) } |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
+}
 
 # Native bridge: installs %USERPROFILE%\.rogue\bin\rogue-hook.exe now, from the rogue-hook.json pin
 # of a plugin this run installed, so the first hook event already runs it. Every plugin of a release
@@ -852,7 +858,9 @@ if ($hasClaude) {
     Add-AndRefreshMarketplace -Cli 'claude' -RefreshCommand 'update' -Marketplace $MarketplaceName
     Log "Installing plugin $PluginName@$MarketplaceName"
     Update-OrInstallPlugin -Cli 'claude' -PluginSlug "$PluginName@$MarketplaceName"
-    Add-NativeRoot (Get-NewestDir ([IO.Path]::Combine($env:USERPROFILE, '.claude', 'plugins', 'cache', $MarketplaceName, $PluginName)))
+    # Claude Code keeps its plugins under CLAUDE_CONFIG_DIR when that is set.
+    $claudeDir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $env:USERPROFILE '.claude' }
+    Add-NativeRoot (Get-NewestDir ([IO.Path]::Combine($claudeDir, 'plugins', 'cache', $MarketplaceName, $PluginName)))
 }
 
 if ($hasCodex) {
