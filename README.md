@@ -217,3 +217,7 @@ Events go to `/api/v1/hooks/opencode`: `SessionStart`, `UserPromptSubmit`, `PreT
 ## Grok Bot
 
 Grok Bot needs no install. A Cursor team admin points the team's Grok Bot inference hooks at `https://api.rogue.security/api/v1/hooks/grok-bot` with an `X-Rogue-Api-Key` header. See [`plugins/grok-bot/README.md`](./plugins/grok-bot/README.md).
+
+## Cursor Cloud Agents
+
+Cursor Cloud Agents run no plugin hooks, so the Cursor plugin sends no events from them. On the Cursor Enterprise plan, an admin adds the scripts in [`cursor-cloud/`](./cursor-cloud/README.md) as team hooks in the Cursor dashboard: `rogue-team-hook.sh` for Linux cloud agents and `rogue-team-hook.ps1` for Windows cloud agents. They need the `ROGUE_API_KEY` Cloud Agents secret and an organization with the rogue-hook binary turned on. On a cloud VM they install the pinned `rogue-hook` and give it each event. On a member's desktop, where Cursor also syncs team hooks, they do nothing.
