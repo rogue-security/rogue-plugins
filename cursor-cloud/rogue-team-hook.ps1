@@ -192,7 +192,7 @@ $sent = $true
 try { $sent = $proc.StandardInput.BaseStream.WriteAsync($payload, 0, $payload.Length).Wait($BridgeTimeoutMs) } catch {}
 if ($sent) { try { $proc.StandardInput.Close() } catch {} }
 $left = [int][Math]::Max(0, $BridgeTimeoutMs - $clock.ElapsedMilliseconds)
-if (-not $sent -or -not $proc.WaitForExit($left)) { try { $proc.Kill() } catch {}; Pass }
+if (-not $sent -or -not $proc.WaitForExit($left)) { try { $proc.Kill() } catch {}; Say "rogue-hook stopped after $($BridgeTimeoutMs / 1000)s on $event_"; Pass }
 [void]$copyOut.Wait(2000)
 $bytes = $answer.ToArray()
 $stdout = [Console]::OpenStandardOutput()

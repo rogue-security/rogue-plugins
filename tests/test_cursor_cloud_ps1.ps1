@@ -99,7 +99,11 @@ function Start-Hook { param([string]$H, [string]$Payload, [hashtable]$Env = @{})
     $p
 }
 function Wait-Hook { param($P) $out = $P.StandardOutput.ReadToEnd(); $P.WaitForExit(); $out }
-function Invoke-Hook { param([string]$H, [string]$Payload, [hashtable]$Env = @{}) Wait-Hook (Start-Hook $H $Payload $Env) }
+# Each call clears the bridge's records, so a check sees only what this call's bridge wrote.
+function Invoke-Hook { param([string]$H, [string]$Payload, [hashtable]$Env = @{})
+    'bridge-args', 'bridge-stdin', 'bridge-actor' | ForEach-Object { Remove-Item -LiteralPath (Join-Path $H $_) -Force -ErrorAction SilentlyContinue }
+    Wait-Hook (Start-Hook $H $Payload $Env)
+}
 function New-Home { param([string]$N) $h = Join-Path $T "home$N"; New-Item -ItemType Directory -Path $h | Out-Null; $h }
 $Bin = { param($H) [IO.Path]::Combine($H, '.rogue', 'bin', $(if ($OnWindows) { 'rogue-hook.exe' } else { 'rogue-hook' })) }
 $Log = { param($H) [IO.Path]::Combine($H, '.rogue', 'hook-binary.log') }
@@ -129,7 +133,7 @@ try {
     Check 'a bridge that stops reading is killed and the event fails open' {
         $big = '{"hook_event_name":"preToolUse","tool_input":{"content":"' + ('x' * 1MB) + '"}}'
         $clock = [Diagnostics.Stopwatch]::StartNew()
-        (Invoke-Hook $H $big @{ BRIDGE_HANG = '1' }) -eq '{}' -and $clock.ElapsedMilliseconds -lt 20000
+        (Invoke-Hook $H $big @{ BRIDGE_HANG = '1' }) -eq '{}' -and $clock.ElapsedMilliseconds -lt 20000 -and (Read-Text (& $Log $H)).Contains('stopped after 3s on preToolUse')
     }
     Check 'a byte order mark before the payload is dropped' { [void](Invoke-Hook $H ([string][char]0xFEFF + '{"hook_event_name":"stop"}')); (Read-Text (Join-Path $H 'bridge-args')).Trim() -eq 'cursor stop' -and [IO.File]::ReadAllBytes((Join-Path $H 'bridge-stdin'))[0] -eq 0x7B }
     Check 'pretty-printed payloads work' { [void](Invoke-Hook $H "{`n  `"hook_event_name`": `"afterAgentResponse`",`n  `"text`": `"ok`"`n}"); (Read-Text (Join-Path $H 'bridge-args')).Trim() -eq 'cursor afterAgentResponse' }

@@ -75,7 +75,9 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do [ -S "$T/agent.sock" ] && break; sleep 0.2; do
 touch "$T/requests"
 
 # hook <home> <payload>: the script as Cursor runs it, with a fresh environment.
+# Each call clears the bridge's records, so a check sees only what this call's bridge wrote.
 hook() {
+  rm -f "$1/bridge-args" "$1/bridge-stdin" "$1/bridge-actor"
   printf '%s' "$2" | env -i PATH="/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin" HOME="$1" \
     ${KEY-ROGUE_API_KEY=rg_test} ${ACTOR:+ROGUE_ACTOR_EMAIL="$ACTOR"} ${HANG:+BRIDGE_HANG=1} ROGUE_BASE_URL="${BASE-$URL}" CURSOR_AGENT_SOCKET="${SOCK-$T/agent.sock}" \
     "$SH" "$T/hook.sh"
