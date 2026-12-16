@@ -21,7 +21,7 @@ check "pins the linux-arm64 sha256" 'grep -qx "SHA256_LINUX_ARM64=$(pinned linux
 cat > "$T/served" <<'EOF'
 #!/bin/sh
 [ "$1" = --version ] && { echo "rogue-hook 0.3.0"; exit 0; }
-[ -n "${BRIDGE_HANG:-}" ] && exec sleep 60
+[ -n "${BRIDGE_HANG:-}" ] && { printf '{"permission":'; exec sleep 60; }
 echo "$*" > "$HOME/bridge-args"
 echo "${ROGUE_ACTOR_EMAIL:-}|${ROGUE_ACTOR_NAME:-}" > "$HOME/bridge-actor"
 cat > "$HOME/bridge-stdin"
@@ -95,6 +95,9 @@ check "first event: installs the pinned bridge and answers with it" '[ "$(hook "
 check "the download asks for this release and Linux" 'grep -q "version=0.3.0&os=linux&arch=" "$T/requests"'
 check "the bridge gets cursor <event>" '[ "$(cat "$H/bridge-args")" = "cursor preToolUse" ]'
 check "the bridge gets the payload unchanged" '[ "$(cat "$H/bridge-stdin")" = "$PRE" ]'
+check "trailing newlines reach the bridge too" 'hook "$H" "$PRE
+
+" && printf "%s\n\n" "$PRE" | cmp -s - "$H/bridge-stdin"'
 check "the install is logged" 'grep -q "installed (linux-" "$H/.rogue/hook-binary.log"'
 check "other users cannot read the new folders or the log" '[ -z "$(find "$H/.rogue" "$H/.rogue/bin" "$H/.rogue/hook-binary.log" -prune \( -perm -040 -o -perm -004 \) -print)" ]'
 check "nobody else can write the bridge" '[ -z "$(find "$H/.rogue/bin" -perm -g+w -o -perm -o+w)" ] && [ ! -e "$H/.rogue/.native-bridge-attempt" ]'
@@ -113,7 +116,7 @@ check "a nested hook_event_name after the event does not change it" 'hook "$H" "
 check "a nested hook_event_name before the event does not change it" 'hook "$H" "{\"tool_input\":{\"a\":[{\"hook_event_name\":\"stop\"}]},\"hook_event_name\":\"preToolUse\"}" && [ "$(cat "$H/bridge-args")" = "cursor preToolUse" ]'
 check "an actor the admin set wins" 'ACTOR=admin@acme.test hook "$H" "{\"hook_event_name\":\"stop\",\"user_email\":\"dana@acme.test\"}" && [ "$(cat "$H/bridge-actor")" = "admin@acme.test|" ]'
 if command -v timeout >/dev/null 2>&1; then
-  check "a bridge that hangs is stopped and the event fails open" '[ "$(HANG=1 hook "$H" "$PRE")" = "{}" ] && grep -q "stopped after 2s on preToolUse" "$H/.rogue/hook-binary.log"'
+  check "a bridge that hangs is stopped and only {} reaches Cursor" '[ "$(HANG=1 hook "$H" "$PRE")" = "{}" ] && grep -q "stopped after 2s on preToolUse" "$H/.rogue/hook-binary.log"'
 fi
 PRETTY="$(printf '{\n  "hook_event_name": "afterAgentResponse",\n  "text": "ok"\n}')"
 check "pretty-printed payloads work" 'hook "$H" "$PRETTY" && [ "$(cat "$H/bridge-args")" = "cursor afterAgentResponse" ]'

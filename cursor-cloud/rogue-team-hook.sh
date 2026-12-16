@@ -30,7 +30,9 @@ pass() { printf '{}'; exit 0; }
 
 # Files this hook and rogue-hook create under ~/.rogue are for this user only.
 umask 077
-PAYLOAD="$(cat)"
+# The x keeps the payload's trailing newlines, so rogue-hook gets the bytes Cursor sent.
+PAYLOAD="$(cat; printf x)"
+PAYLOAD="${PAYLOAD%x}"
 # Prints the string value of a top-level payload field. A field inside tool input or file content
 # must not change the event or the actor. Escaped characters are removed first, so every quote
 # left starts or ends a string, and raw newlines can only be whitespace in valid JSON.
@@ -125,7 +127,9 @@ if [ -z "${ROGUE_ACTOR_EMAIL:-}" ]; then
 fi
 
 command -v timeout >/dev/null 2>&1 || { printf '%s' "$PAYLOAD" | "$BIN" cursor "$EVENT"; exit; }
-printf '%s' "$PAYLOAD" | timeout -k 2 "$BRIDGE_TIMEOUT" "$BIN" cursor "$EVENT"
+# The answer is held until the bridge exits, so a stopped bridge's partial answer never reaches Cursor.
+ANSWER="$(printf '%s' "$PAYLOAD" | timeout -k 2 "$BRIDGE_TIMEOUT" "$BIN" cursor "$EVENT")"
 RC=$?
 case "$RC" in 124|137) say "rogue-hook stopped after ${BRIDGE_TIMEOUT}s on $EVENT"; pass ;; esac
+printf '%s' "$ANSWER"
 exit "$RC"

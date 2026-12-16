@@ -417,6 +417,10 @@ jobs:
       - name: Log-shipper end to end (real ship-logs.ps1, real HTTP)
         run: pwsh -NoProfile -File tests/e2e_ship_logs.ps1
 
+      # PowerShell 7 builds no executables with Add-Type, so the suite's fixture takes another path here.
+      - name: Cursor cloud team hook under PowerShell 7
+        run: pwsh -NoProfile -File tests/test_cursor_cloud_ps1.ps1
+
       - name: Antigravity hook end to end (hooks.json launch, real HTTP)
         shell: powershell
         run: |
