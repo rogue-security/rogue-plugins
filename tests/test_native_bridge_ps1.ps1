@@ -197,6 +197,33 @@ try {
     $r = Invoke-Handoff @('kiro', 'PreToolUse') '{}' @{ STUB_EXIT = '3' }
     Check 'a Kiro deny still exits 2' 2 $r.Code
 
+    # Here, next to the stub binary, rather than in test_auto_update_ps1.ps1: the hand-off it guards
+    # against runs only a binary installed the way this file installs it.
+    Write-Host 'auto-update.ps1 still checks for a new plugin version with rogue-hook installed'
+    # rogue-hook has no command for it: a hand-off answered {} and exited 0, so no update ever ran.
+    Contains 'the binary is in place' '"native"' (Invoke-Handoff @('claude', 'PreToolUse') '{}').Out
+    $updater = Get-Content -Raw -LiteralPath (Join-Path $plugin 'scripts/auto-update.ps1')
+    # Elsewhere it stands down at once; the rest of it runs the same on any OS.
+    if (-not $onWindows) { $updater = $updater.Replace('if ($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows) { exit 0 }', '') }
+    $updaterFile = Join-Path $work 'auto-update.ps1'
+    [IO.File]::WriteAllText($updaterFile, $updater)
+    $fetched = Join-Path $work 'fetched'
+    Remove-Item -LiteralPath (Join-Path (Join-Path $sbHome '.rogue') '.auto-update-check') -ErrorAction SilentlyContinue
+    # Invoke-WebRequest stands in for the network: it records each URL and serves a newer plugin.
+    $prelude = @'
+function Invoke-WebRequest {
+    [CmdletBinding()] param([string]$Uri, [switch]$UseBasicParsing, [hashtable]$Headers, [int]$TimeoutSec)
+    Add-Content -LiteralPath $env:ROGUE_TEST_FETCHED -Value $Uri
+    if ($Uri -like '*versions.json') { return [pscustomobject]@{ Content = '{"schema":1,"plugins":{"claude":"99.0.0"}}' } }
+    [pscustomobject]@{ Content = 'exit 0' }
+}
+& ([scriptblock]::Create((Get-Content -Raw -LiteralPath $env:ROGUE_TEST_UPDATER)))
+'@
+    Invoke-Fresh -Code $prelude -Env @{ CLAUDE_CODE_ENTRYPOINT = 'cli'; CLAUDE_PLUGIN_ROOT = $plugin; ROGUE_TEST_FETCHED = $fetched; ROGUE_TEST_UPDATER = $updaterFile } | Out-Null
+    $urls = if (Test-Path -LiteralPath $fetched) { Get-Content -Raw -LiteralPath $fetched } else { '' }
+    Contains 'it fetches versions.json' 'versions.json' $urls
+    Contains 'and runs the installer for the newer version' 'install.ps1' $urls
+
     Write-Host 'ROGUE_NATIVE_BRIDGE_DIR from the env file in use'
     $empty = Join-Path $work 'empty'
     New-Item -ItemType Directory -Force -Path $empty | Out-Null
