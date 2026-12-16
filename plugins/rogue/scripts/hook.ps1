@@ -529,6 +529,8 @@ $headers = @{
     'x-rogue-version'     = $pluginVersion
     'x-rogue-agent'       = $installAgent
 }
+# Claude Remote Control session, as hook.sh and the native bridge send it.
+if ($env:CLAUDE_CODE_BRIDGE_SESSION_ID) { $headers['x-rogue-remote-control'] = $env:CLAUDE_CODE_BRIDGE_SESSION_ID }
 $url = "$baseUrl/api/v1/hooks/claude"
 Dbg "POST $url actor=$actorEmail"
 # Send an explicit UTF-8 byte array: Windows PowerShell 5.1's Invoke-WebRequest
