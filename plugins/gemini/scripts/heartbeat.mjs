@@ -111,10 +111,11 @@ async function main() {
   const apiKey = env.ROGUE_API_KEY || "";
   if (!apiKey) return; // not configured → no-op
 
-  // The native bridge sends the beacon and ships the log itself once it is installed.
+  // The native bridge sends the beacon and ships the log itself once it is installed. Detached, so
+  // it gets as long as a log upload needs, like ship-logs.mjs.
   nativeHandoff(EXT_ROOT, "gemini", ["heartbeat", "gemini", process.argv[2] || "SessionStart"], {
     settings: env,
-    budgetMs: 60000,
+    budgetMs: 600000,
     failOpen: "",
   });
 
