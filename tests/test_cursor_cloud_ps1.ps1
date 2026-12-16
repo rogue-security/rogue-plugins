@@ -131,6 +131,7 @@ try {
         $clock = [Diagnostics.Stopwatch]::StartNew()
         (Invoke-Hook $H $big @{ BRIDGE_HANG = '1' }) -eq '{}' -and $clock.ElapsedMilliseconds -lt 20000
     }
+    Check 'a byte order mark before the payload is dropped' { [void](Invoke-Hook $H ([string][char]0xFEFF + '{"hook_event_name":"stop"}')); (Read-Text (Join-Path $H 'bridge-args')).Trim() -eq 'cursor stop' -and [IO.File]::ReadAllBytes((Join-Path $H 'bridge-stdin'))[0] -eq 0x7B }
     Check 'pretty-printed payloads work' { [void](Invoke-Hook $H "{`n  `"hook_event_name`": `"afterAgentResponse`",`n  `"text`": `"ok`"`n}"); (Read-Text (Join-Path $H 'bridge-args')).Trim() -eq 'cursor afterAgentResponse' }
 
     # .NET has no byte-range locks on macOS, so there each event downloads for itself.

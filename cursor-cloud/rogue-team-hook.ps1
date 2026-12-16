@@ -27,6 +27,12 @@ if (-not $env:ROGUE_API_KEY) { Pass }
 $buffer = New-Object System.IO.MemoryStream
 try { [Console]::OpenStandardInput().CopyTo($buffer) } catch { Pass }
 $payload = $buffer.ToArray()
+# A Windows PowerShell 5.1 caller on a UTF-8 console puts a byte order mark before the payload.
+# It is not JSON, so neither the field reader nor rogue-hook gets it.
+if ($payload.Length -ge 3 -and $payload[0] -eq 0xEF -and $payload[1] -eq 0xBB -and $payload[2] -eq 0xBF) {
+    $payload = New-Object byte[] ($buffer.Length - 3)
+    [Array]::Copy($buffer.GetBuffer(), 3, $payload, 0, $payload.Length)
+}
 
 # Returns the string value of a top-level payload field. A field inside tool input or file content
 # must not change the event or the actor. The JSON reader streams the payload as XML elements.
