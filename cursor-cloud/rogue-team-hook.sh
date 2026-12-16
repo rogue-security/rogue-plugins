@@ -130,6 +130,6 @@ command -v timeout >/dev/null 2>&1 || { printf '%s' "$PAYLOAD" | "$BIN" cursor "
 # The answer is held until the bridge exits, so a stopped bridge's partial answer never reaches Cursor.
 ANSWER="$(printf '%s' "$PAYLOAD" | timeout -k 2 "$BRIDGE_TIMEOUT" "$BIN" cursor "$EVENT")"
 RC=$?
-case "$RC" in 124|137) say "rogue-hook stopped after ${BRIDGE_TIMEOUT}s on $EVENT"; pass ;; esac
+case "$RC" in 124|137) say "rogue-hook timed out or was killed (exit $RC) on $EVENT"; pass ;; esac
 printf '%s' "$ANSWER"
 exit "$RC"

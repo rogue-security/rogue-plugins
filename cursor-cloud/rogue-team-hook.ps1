@@ -176,7 +176,14 @@ if (-not $env:ROGUE_ACTOR_EMAIL) {
 $psi.CreateNoWindow = $true
 $psi.RedirectStandardInput = $true
 $psi.RedirectStandardOutput = $true
+# Windows PowerShell 5.1 writes the console input encoding's byte order mark into a child's stdin
+# as the child starts. Without the mark the bridge gets the payload as it came.
+$consoleInput = $null
+if ($PSVersionTable.PSVersion.Major -lt 6) {
+    try { $consoleInput = [Console]::InputEncoding; [Console]::InputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
+}
 try { $proc = [System.Diagnostics.Process]::Start($psi) } catch { Pass }
+finally { if ($consoleInput) { try { [Console]::InputEncoding = $consoleInput } catch {} } }
 $answer = New-Object System.IO.MemoryStream
 $copyOut = $proc.StandardOutput.BaseStream.CopyToAsync($answer)
 $clock = [System.Diagnostics.Stopwatch]::StartNew()

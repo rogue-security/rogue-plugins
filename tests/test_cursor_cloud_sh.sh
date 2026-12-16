@@ -116,7 +116,7 @@ check "a nested hook_event_name after the event does not change it" 'hook "$H" "
 check "a nested hook_event_name before the event does not change it" 'hook "$H" "{\"tool_input\":{\"a\":[{\"hook_event_name\":\"stop\"}]},\"hook_event_name\":\"preToolUse\"}" && [ "$(cat "$H/bridge-args")" = "cursor preToolUse" ]'
 check "an actor the admin set wins" 'ACTOR=admin@acme.test hook "$H" "{\"hook_event_name\":\"stop\",\"user_email\":\"dana@acme.test\"}" && [ "$(cat "$H/bridge-actor")" = "admin@acme.test|" ]'
 if command -v timeout >/dev/null 2>&1; then
-  check "a bridge that hangs is stopped and only {} reaches Cursor" '[ "$(HANG=1 hook "$H" "$PRE")" = "{}" ] && grep -q "stopped after 2s on preToolUse" "$H/.rogue/hook-binary.log"'
+  check "a bridge that hangs is stopped and only {} reaches Cursor" '[ "$(HANG=1 hook "$H" "$PRE")" = "{}" ] && grep -q "timed out or was killed (exit 124) on preToolUse" "$H/.rogue/hook-binary.log"'
 fi
 PRETTY="$(printf '{\n  "hook_event_name": "afterAgentResponse",\n  "text": "ok"\n}')"
 check "pretty-printed payloads work" 'hook "$H" "$PRETTY" && [ "$(cat "$H/bridge-args")" = "cursor afterAgentResponse" ]'
