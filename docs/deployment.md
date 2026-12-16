@@ -128,9 +128,10 @@ or login name says.
 `scripts/mdm-provision-actor.sh` writes `/etc/rogue/env` on the target
 device with the org API key and the assigned user's identity. It is the first
 file the hooks look at, and once it holds `ROGUE_API_KEY` it is the only one
-read: nothing from the bundled `env` is merged (pass `--mode block` if the
-bundle was compiled with it). A file without the key is skipped whole, which is why the script refuses
-to write one.
+read: nothing from the bundled `env` is merged, so the script also pins
+`ROGUE_AUTO_UPDATE=0` for updaters of older releases (pass `--mode block` if the
+bundle was compiled with it). A file without the key is skipped whole, which is
+why the script refuses to write one.
 
 ### Kandji (Custom Script)
 
@@ -190,7 +191,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/qualifire-dev/rogue-plugins/
 The script accepts its inputs via either env vars (`ROGUE_API_KEY`,
 `ROGUE_ACTOR_EMAIL`, `ROGUE_ACTOR_NAME`) or CLI args (`--key`, `--email`,
 `--name`). Use whichever your MDM substitutes natively. `--mode` and
-`--base-url` are optional.
+`--base-url` are optional. `--auto-update` is still accepted, but ignored with a
+warning: the file always pins `ROGUE_AUTO_UPDATE=0`.
 
 ### Offline / air-gapped fleets
 
@@ -286,7 +288,7 @@ values override the process environment, and a file without the key is skipped:
 
 | Source | Written by | Carries |
 | --- | --- | --- |
-| `/etc/rogue/env` | MDM script (Step 3) | Org API key, identity, mode; first candidate |
+| `/etc/rogue/env` | MDM script (Step 3) | Org API key, identity, mode, `ROGUE_AUTO_UPDATE=0` for updaters of older releases; first candidate |
 | `${CLAUDE_PLUGIN_ROOT}/env` | Compile script (Step 1) | Org API key, enforcement mode, `ROGUE_AUTO_UPDATE=0` for updaters of older releases; read until Step 3 lands |
 | `~/.rogue-env` | User running `/rogue:setup` | Per-user; not used in managed deployments |
 
@@ -308,8 +310,9 @@ recompile with `--from vX.Y.Z` to pin a specific release, then upload the
 new zip to the Claude management UI. The updater recognises a compiled bundle
 by its own `env` file and leaves it alone, so user devices never auto-pull from
 GitHub — every update to a compiled bundle is admin-controlled. The compiled
-`env` also carries `ROGUE_AUTO_UPDATE=0`, the only signal the updater of a
-release older than the bundled-`env` check obeys. Every other install updates
+`env` and the MDM script's `/etc/rogue/env` also carry `ROGUE_AUTO_UPDATE=0`,
+the only signal the updater of a release older than the bundled-`env` check
+obeys. Every other install updates
 itself; there is no opt-out.
 
 ### The native bridge
