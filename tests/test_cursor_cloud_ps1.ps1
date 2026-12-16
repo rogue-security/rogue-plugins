@@ -30,6 +30,7 @@ if ($OnWindows) {
 using System; using System.IO;
 class P { static void Main(string[] a) {
     if (a.Length > 0 && a[0] == "--version") { Console.WriteLine("rogue-hook 0.3.0"); return; }
+    if (Environment.GetEnvironmentVariable("BRIDGE_HANG") != null) { System.Threading.Thread.Sleep(60000); return; }
     string h = Environment.GetEnvironmentVariable("USERPROFILE");
     File.WriteAllText(Path.Combine(h, "bridge-args"), string.Join(" ", a));
     File.WriteAllText(Path.Combine(h, "bridge-actor"), Environment.GetEnvironmentVariable("ROGUE_ACTOR_EMAIL") + "|" + Environment.GetEnvironmentVariable("ROGUE_ACTOR_NAME"));
@@ -37,18 +38,23 @@ class P { static void Main(string[] a) {
     Console.Write("{\"permission\":\"allow\"}");
 } }
 '@
-    Add-Type -TypeDefinition $src -OutputAssembly $Served -OutputType ConsoleApplication
+    if ($PSVersionTable.PSVersion.Major -lt 6) { Add-Type -TypeDefinition $src -OutputAssembly $Served -OutputType ConsoleApplication }
+    else {
+        # Add-Type in PowerShell 7 builds no executables; Windows PowerShell 5.1 does.
+        [IO.File]::WriteAllText((Join-Path $T 'served.cs'), $src)
+        & powershell.exe -NoProfile -Command "Add-Type -Path '$(Join-Path $T 'served.cs')' -OutputAssembly '$Served' -OutputType ConsoleApplication"
+    }
 } else {
-    [IO.File]::WriteAllText($Served, "#!/bin/sh`n[ `"`$1`" = --version ] && { echo 'rogue-hook 0.3.0'; exit 0; }`necho `"`$*`" > `"`$USERPROFILE/bridge-args`"`necho `"`${ROGUE_ACTOR_EMAIL:-}|`${ROGUE_ACTOR_NAME:-}`" > `"`$USERPROFILE/bridge-actor`"`ncat > `"`$USERPROFILE/bridge-stdin`"`nprintf '{`"permission`":`"allow`"}'`n")
+    [IO.File]::WriteAllText($Served, "#!/bin/sh`n[ `"`$1`" = --version ] && { echo 'rogue-hook 0.3.0'; exit 0; }`n[ -n `"`${BRIDGE_HANG:-}`" ] && exec sleep 60`necho `"`$*`" > `"`$USERPROFILE/bridge-args`"`necho `"`${ROGUE_ACTOR_EMAIL:-}|`${ROGUE_ACTOR_NAME:-}`" > `"`$USERPROFILE/bridge-actor`"`ncat > `"`$USERPROFILE/bridge-stdin`"`nprintf '{`"permission`":`"allow`"}'`n")
     & chmod 755 $Served
 }
-# The script under test, pinned to the served file on every platform.
+# The script under test, pinned to the served file on every platform, with a short bridge deadline.
 $Copy = Join-Path $T 'hook.ps1'
 function Set-Pin { param([string]$Sha)
     $table = "`$Sha256 = @{`n" + ((('windows', 'linux', 'darwin') | ForEach-Object { $os = $_; ('amd64', 'arm64') | ForEach-Object { "    '$os-$_' = '$Sha'" } }) -join "`n") + "`n}"
     $start = $Source.IndexOf('$Sha256 = @{')
     $end = $Source.IndexOf("`n}", $start) + 2
-    [IO.File]::WriteAllText($Copy, $Source.Substring(0, $start) + $table + $Source.Substring($end))
+    [IO.File]::WriteAllText($Copy, ($Source.Substring(0, $start) + $table + $Source.Substring($end)).Replace('$BridgeTimeoutMs = 30000', '$BridgeTimeoutMs = 3000'))
 }
 Set-Pin (Get-Sha $Served)
 Check 'the test copy carries the test pin' { (Read-Text $Copy).Contains((Get-Sha $Served)) }
@@ -120,6 +126,11 @@ try {
     Check 'a nested hook_event_name after the event does not change it' { [void](Invoke-Hook $H '{"hook_event_name":"preToolUse","tool_input":{"hook_event_name":"stop"}}'); (Read-Text (Join-Path $H 'bridge-args')).Trim() -eq 'cursor preToolUse' }
     Check 'a nested hook_event_name before the event does not change it' { [void](Invoke-Hook $H '{"tool_input":{"a":[{"hook_event_name":"stop"}]},"hook_event_name":"preToolUse"}'); (Read-Text (Join-Path $H 'bridge-args')).Trim() -eq 'cursor preToolUse' }
     Check 'an actor the admin set wins' { [void](Invoke-Hook $H '{"hook_event_name":"stop","user_email":"dana@acme.test"}' @{ ROGUE_ACTOR_EMAIL = 'admin@acme.test' }); (& $Actor $H) -eq 'admin@acme.test|' }
+    Check 'a bridge that stops reading is killed and the event fails open' {
+        $big = '{"hook_event_name":"preToolUse","tool_input":{"content":"' + ('x' * 1MB) + '"}}'
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        (Invoke-Hook $H $big @{ BRIDGE_HANG = '1' }) -eq '{}' -and $clock.ElapsedMilliseconds -lt 20000
+    }
     Check 'pretty-printed payloads work' { [void](Invoke-Hook $H "{`n  `"hook_event_name`": `"afterAgentResponse`",`n  `"text`": `"ok`"`n}"); (Read-Text (Join-Path $H 'bridge-args')).Trim() -eq 'cursor afterAgentResponse' }
 
     # .NET has no byte-range locks on macOS, so there each event downloads for itself.

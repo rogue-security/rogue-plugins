@@ -14,6 +14,9 @@ $Sha256 = @{
     'windows-arm64' = '2942e8acca0915f75f116d796833d853895ad082757410d4ca243fe6d43b806f'
 }
 
+# rogue-hook answers within its own 10 second API budget; a stuck one is killed and the event fails open.
+$BridgeTimeoutMs = 30000
+
 function Pass { [Console]::Out.Write('{}'); exit 0 }
 
 # Windows cloud VMs keep their repositories in C:\agent\repos. A member's desktop has no such
@@ -152,13 +155,14 @@ $psi.UseShellExecute = $false
 # AIDR attributes each event to a person by email. A cloud VM's login and git identity belong to
 # the agent, so the person comes from the payload, else from the agent metadata.
 if (-not $env:ROGUE_ACTOR_EMAIL) {
+    $emailPattern = '^[A-Za-z0-9._%+-]+@[A-Za-z0-9._%+-]+$'
     $email = Get-RootString 'user_email'
     $curl = Get-Command curl.exe -CommandType Application | Select-Object -First 1
     foreach ($keyPath in 'turn/user-email', 'owner/user-email') {
-        if ($email -match '^[^@]+@[^@]+$' -or -not $env:CURSOR_AGENT_SOCKET -or -not $curl) { break }
+        if ($email -cmatch $emailPattern -or -not $env:CURSOR_AGENT_SOCKET -or -not $curl) { break }
         $email = "$(& $curl.Source -s --max-time 2 --unix-socket $env:CURSOR_AGENT_SOCKET "http://cursor-agent/v1/meta-data/$keyPath" 2>$null | Select-Object -First 1)"
     }
-    if ($email -cmatch '^[A-Za-z0-9._%+-]+@[A-Za-z0-9._%+-]+$') {
+    if ($email -cmatch $emailPattern) {
         $psi.EnvironmentVariables['ROGUE_ACTOR_EMAIL'] = $email
         if (-not $env:ROGUE_ACTOR_NAME) { $psi.EnvironmentVariables['ROGUE_ACTOR_NAME'] = $email.Split('@')[0] }
     }
@@ -169,10 +173,13 @@ $psi.RedirectStandardOutput = $true
 try { $proc = [System.Diagnostics.Process]::Start($psi) } catch { Pass }
 $answer = New-Object System.IO.MemoryStream
 $copyOut = $proc.StandardOutput.BaseStream.CopyToAsync($answer)
-try { $proc.StandardInput.BaseStream.Write($payload, 0, $payload.Length) } catch {}
-try { $proc.StandardInput.Close() } catch {}
-# rogue-hook answers within its own 10 second API budget; a stuck one is killed and the event fails open.
-if (-not $proc.WaitForExit(30000)) { try { $proc.Kill() } catch {}; Pass }
+$clock = [System.Diagnostics.Stopwatch]::StartNew()
+# A bridge that stops reading fills the pipe, so the write runs on its own and shares the deadline.
+$sent = $true
+try { $sent = $proc.StandardInput.BaseStream.WriteAsync($payload, 0, $payload.Length).Wait($BridgeTimeoutMs) } catch {}
+if ($sent) { try { $proc.StandardInput.Close() } catch {} }
+$left = [int][Math]::Max(0, $BridgeTimeoutMs - $clock.ElapsedMilliseconds)
+if (-not $sent -or -not $proc.WaitForExit($left)) { try { $proc.Kill() } catch {}; Pass }
 [void]$copyOut.Wait(2000)
 $bytes = $answer.ToArray()
 $stdout = [Console]::OpenStandardOutput()

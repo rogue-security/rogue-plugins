@@ -61,6 +61,7 @@ Cursor also syncs team hooks to the desktop app of every team member. On a deskt
 - The scripts do nothing on Self-Hosted Machines workers, because those workers have no agent metadata socket.
 - The agent runs as the same user as the hook. It can change the files in `~/.rogue`, because a cloud VM has no Rogue anti-tamper.
 - Each failure lets the agent continue (fail open) and writes the reason to the log.
+- If `rogue-hook` does not answer in 30 seconds, the script stops it and the agent continues.
 - The binary's self-update reads `ROGUE_BASE_URL` only from an env file, never from the environment. With `ROGUE_BASE_URL` set as a secret, events go to that host, but the binary asks `https://api.rogue.security` for updates. A VM then keeps the pinned version.
 
 ## Updates

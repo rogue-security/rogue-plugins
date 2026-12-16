@@ -20,11 +20,16 @@ VERSION=0.3.0
 SHA256_LINUX_AMD64=5ed2cb1e9b19e195c4aaa50e8453b8cb3b46b5eda0e9ea74900a412e5b44bf20
 SHA256_LINUX_ARM64=d1189c06bf4662ae3ae759003441ce87f38313cb27050055d833fa099e6168eb
 
+# rogue-hook answers within its own 10 second API budget; a stuck one is stopped and the event fails open.
+BRIDGE_TIMEOUT=30
+
 pass() { printf '{}'; exit 0; }
 
 [ -S "${CURSOR_AGENT_SOCKET:-/run/cursor/api.sock}" ] || pass
 [ -n "${ROGUE_API_KEY:-}" ] && [ -n "${HOME:-}" ] || pass
 
+# Files this hook and rogue-hook create under ~/.rogue are for this user only.
+umask 077
 PAYLOAD="$(cat)"
 # Prints the string value of a top-level payload field. A field inside tool input or file content
 # must not change the event or the actor. Escaped characters are removed first, so every quote
@@ -91,7 +96,6 @@ install_bridge() {
 }
 
 if [ ! -x "$BIN" ]; then
-  umask 022
   mkdir -p "$HOME/.rogue/bin" 2>/dev/null || pass
   # The events of a turn start together: the binary's own update lock lets one download while the
   # others wait for it. The lock closes before the binary runs, so its self-update can take it.
@@ -105,18 +109,23 @@ fi
 
 # AIDR attributes each event to a person by email. A cloud VM's login and git identity belong to
 # the agent, so the person comes from the payload, else from the agent metadata.
+is_email() { case "$1" in *[!A-Za-z0-9._%+@-]*|*@*@*) return 1 ;; ?*@?*) return 0 ;; *) return 1 ;; esac; }
 if [ -z "${ROGUE_ACTOR_EMAIL:-}" ]; then
   ROGUE_ACTOR_EMAIL="$(root_string user_email)"
   for KEY_PATH in turn/user-email owner/user-email; do
-    case "$ROGUE_ACTOR_EMAIL" in ?*@?*) break ;; esac
+    is_email "$ROGUE_ACTOR_EMAIL" && break
     ROGUE_ACTOR_EMAIL="$(curl -s --max-time 2 --unix-socket "${CURSOR_AGENT_SOCKET:-/run/cursor/api.sock}" \
       "http://cursor-agent/v1/meta-data/$KEY_PATH" 2>/dev/null | head -n 1)"
   done
-  case "$ROGUE_ACTOR_EMAIL" in
-    *[!A-Za-z0-9._%+@-]*|*@*@*) unset ROGUE_ACTOR_EMAIL ;;
-    ?*@?*) export ROGUE_ACTOR_EMAIL; export ROGUE_ACTOR_NAME="${ROGUE_ACTOR_NAME:-${ROGUE_ACTOR_EMAIL%%@*}}" ;;
-    *) unset ROGUE_ACTOR_EMAIL ;;
-  esac
+  if is_email "$ROGUE_ACTOR_EMAIL"; then
+    export ROGUE_ACTOR_EMAIL ROGUE_ACTOR_NAME="${ROGUE_ACTOR_NAME:-${ROGUE_ACTOR_EMAIL%%@*}}"
+  else
+    unset ROGUE_ACTOR_EMAIL
+  fi
 fi
 
-printf '%s' "$PAYLOAD" | "$BIN" cursor "$EVENT"
+command -v timeout >/dev/null 2>&1 || { printf '%s' "$PAYLOAD" | "$BIN" cursor "$EVENT"; exit; }
+printf '%s' "$PAYLOAD" | timeout -k 2 "$BRIDGE_TIMEOUT" "$BIN" cursor "$EVENT"
+RC=$?
+case "$RC" in 124|137) say "rogue-hook stopped after ${BRIDGE_TIMEOUT}s on $EVENT"; pass ;; esac
+exit "$RC"

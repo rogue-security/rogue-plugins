@@ -21,13 +21,14 @@ check "pins the linux-arm64 sha256" 'grep -qx "SHA256_LINUX_ARM64=$(pinned linux
 cat > "$T/served" <<'EOF'
 #!/bin/sh
 [ "$1" = --version ] && { echo "rogue-hook 0.3.0"; exit 0; }
+[ -n "${BRIDGE_HANG:-}" ] && exec sleep 60
 echo "$*" > "$HOME/bridge-args"
 echo "${ROGUE_ACTOR_EMAIL:-}|${ROGUE_ACTOR_NAME:-}" > "$HOME/bridge-actor"
 cat > "$HOME/bridge-stdin"
 printf '{"permission":"allow"}'
 EOF
-# The script under test, pinned to the served file.
-pin() { sed -e "s/^SHA256_LINUX_AMD64=.*/SHA256_LINUX_AMD64=$1/" -e "s/^SHA256_LINUX_ARM64=.*/SHA256_LINUX_ARM64=$1/" "$S" > "$T/hook.sh"; }
+# The script under test, pinned to the served file, with a short bridge deadline.
+pin() { sed -e "s/^SHA256_LINUX_AMD64=.*/SHA256_LINUX_AMD64=$1/" -e "s/^SHA256_LINUX_ARM64=.*/SHA256_LINUX_ARM64=$1/" -e "s/^BRIDGE_TIMEOUT=.*/BRIDGE_TIMEOUT=2/" "$S" > "$T/hook.sh"; }
 pin "$(sha "$T/served")"
 check "the test copy carries the test pin" 'grep -q "$(sha "$T/served")" "$T/hook.sh"'
 
@@ -76,7 +77,7 @@ touch "$T/requests"
 # hook <home> <payload>: the script as Cursor runs it, with a fresh environment.
 hook() {
   printf '%s' "$2" | env -i PATH="/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin" HOME="$1" \
-    ${KEY-ROGUE_API_KEY=rg_test} ${ACTOR:+ROGUE_ACTOR_EMAIL="$ACTOR"} ROGUE_BASE_URL="${BASE-$URL}" CURSOR_AGENT_SOCKET="${SOCK-$T/agent.sock}" \
+    ${KEY-ROGUE_API_KEY=rg_test} ${ACTOR:+ROGUE_ACTOR_EMAIL="$ACTOR"} ${HANG:+BRIDGE_HANG=1} ROGUE_BASE_URL="${BASE-$URL}" CURSOR_AGENT_SOCKET="${SOCK-$T/agent.sock}" \
     "$SH" "$T/hook.sh"
 }
 newhome() { local h="$T/home$1"; mkdir -p "$h"; echo "$h"; }
@@ -95,11 +96,13 @@ check "the download asks for this release and Linux" 'grep -q "version=0.3.0&os=
 check "the bridge gets cursor <event>" '[ "$(cat "$H/bridge-args")" = "cursor preToolUse" ]'
 check "the bridge gets the payload unchanged" '[ "$(cat "$H/bridge-stdin")" = "$PRE" ]'
 check "the install is logged" 'grep -q "installed (linux-" "$H/.rogue/hook-binary.log"'
+check "other users cannot read the new folders or the log" '[ -z "$(find "$H/.rogue" "$H/.rogue/bin" "$H/.rogue/hook-binary.log" -prune \( -perm -040 -o -perm -004 \) -print)" ]'
 check "nobody else can write the bridge" '[ -z "$(find "$H/.rogue/bin" -perm -g+w -o -perm -o+w)" ] && [ ! -e "$H/.rogue/.native-bridge-attempt" ]'
 check "the next event reuses it" 'hook "$H" "{\"hook_event_name\":\"stop\",\"status\":\"completed\"}" && [ "$(cat "$H/bridge-args")" = "cursor stop" ] && [ "$(downloads)" = 1 ]'
 check "the actor is the payload's user_email" 'hook "$H" "{\"hook_event_name\":\"stop\",\"user_email\":\"dana@acme.test\"}" && [ "$(cat "$H/bridge-actor")" = "dana@acme.test|dana" ]'
 printf 'turn@acme.test' > "$T/meta/turn/user-email"; printf 'owner@acme.test' > "$T/meta/owner/user-email"
 check "without one, the turn's submitter from the agent metadata" 'hook "$H" "{\"hook_event_name\":\"stop\",\"user_email\":null}" && [ "$(cat "$H/bridge-actor")" = "turn@acme.test|turn" ]'
+check "a payload email that is not one falls back to the agent metadata" 'hook "$H" "{\"hook_event_name\":\"stop\",\"user_email\":\"a b@c\"}" && [ "$(cat "$H/bridge-actor")" = "turn@acme.test|turn" ]'
 rm "$T/meta/turn/user-email"
 check "between turns, the agent's owner" 'hook "$H" "{\"hook_event_name\":\"stop\"}" && [ "$(cat "$H/bridge-actor")" = "owner@acme.test|owner" ]'
 rm "$T/meta/owner/user-email"
@@ -109,6 +112,9 @@ check "a nested user_email is not the actor" 'hook "$H" "{\"hook_event_name\":\"
 check "a nested hook_event_name after the event does not change it" 'hook "$H" "{\"hook_event_name\":\"preToolUse\",\"tool_input\":{\"hook_event_name\":\"stop\"}}" && [ "$(cat "$H/bridge-args")" = "cursor preToolUse" ]'
 check "a nested hook_event_name before the event does not change it" 'hook "$H" "{\"tool_input\":{\"a\":[{\"hook_event_name\":\"stop\"}]},\"hook_event_name\":\"preToolUse\"}" && [ "$(cat "$H/bridge-args")" = "cursor preToolUse" ]'
 check "an actor the admin set wins" 'ACTOR=admin@acme.test hook "$H" "{\"hook_event_name\":\"stop\",\"user_email\":\"dana@acme.test\"}" && [ "$(cat "$H/bridge-actor")" = "admin@acme.test|" ]'
+if command -v timeout >/dev/null 2>&1; then
+  check "a bridge that hangs is stopped and the event fails open" '[ "$(HANG=1 hook "$H" "$PRE")" = "{}" ] && grep -q "stopped after 2s on preToolUse" "$H/.rogue/hook-binary.log"'
+fi
 PRETTY="$(printf '{\n  "hook_event_name": "afterAgentResponse",\n  "text": "ok"\n}')"
 check "pretty-printed payloads work" 'hook "$H" "$PRETTY" && [ "$(cat "$H/bridge-args")" = "cursor afterAgentResponse" ]'
 
