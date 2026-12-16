@@ -93,7 +93,11 @@ function Start-Hook { param([string]$H, [string]$Payload, [hashtable]$Env = @{})
     $vars = @{ USERPROFILE = $H; HOME = $H; ROGUE_API_KEY = 'rg_test'; ROGUE_BASE_URL = $Url; CURSOR_AGENT_SOCKET = (Join-Path $T 'no-agent.sock'); ROGUE_ACTOR_EMAIL = ''; ROGUE_ACTOR_NAME = '' }
     foreach ($k in $Env.Keys) { $vars[$k] = $Env[$k] }
     foreach ($k in $vars.Keys) { if ($vars[$k]) { $psi.EnvironmentVariables[$k] = $vars[$k] } else { $psi.EnvironmentVariables.Remove($k) } }
-    $p = [System.Diagnostics.Process]::Start($psi)
+    # Windows PowerShell 5.1 would put the console encoding's byte order mark before the payload; only the BOM check sends one.
+    $consoleInput = $null
+    if ($PSVersionTable.PSVersion.Major -lt 6) { try { $consoleInput = [Console]::InputEncoding; [Console]::InputEncoding = New-Object Text.UTF8Encoding $false } catch {} }
+    try { $p = [System.Diagnostics.Process]::Start($psi) }
+    finally { if ($consoleInput) { try { [Console]::InputEncoding = $consoleInput } catch {} } }
     $bytes = [Text.UTF8Encoding]::new($false).GetBytes($Payload)
     $p.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length); $p.StandardInput.Close()
     $p
