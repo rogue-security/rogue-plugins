@@ -4,8 +4,9 @@
 //   nativeHandoff(EXT_ROOT, "gemini", ["gemini", EVENT], { settings, budgetMs, failOpen });
 //
 // The binary lives at one fixed path, ~/.rogue/bin/rogue-hook[.exe], and updates itself there.
-// When it is installed, it does the caller's whole job: it reads this process's stdin, and its
-// stdout, stderr and exit code are relayed byte for byte. When it is not, and the plugin ships
+// When it is installed, it does the caller's whole job: it reads this process's stdin, and when it
+// exits 0 its stdout and stderr are relayed byte for byte. When the system refuses or kills it, or
+// it crashes, the caller does the job instead. When it is not installed, and the plugin ships
 // <root>/rogue-hook.json (the first download's version and sha256), native-bridge-install.mjs is
 // started detached to download it, and the caller carries on.
 //
@@ -135,15 +136,15 @@ export function nativeHandoff(root, family, args, { settings = {}, budgetMs = 18
   });
   // Never ran (vanished or not executable since the check): the script keeps the job.
   if (r.error && !r.pid) return;
-  // Killed by the system, not by the budget below (that sets r.error): anti-tamper or macOS refused
-  // the launch, as in native-bridge.sh. 126 and 127, which rogue-hook never exits with, are a refused
-  // launch there too.
-  if (!r.error && (r.signal === "SIGKILL" || r.status === 126 || r.status === 127)) return;
-  if (r.error || r.status === null) {
+  // Anything but a clean exit that the budget below did not cause (that sets r.error) leaves the job
+  // to the script, as in native-bridge.sh: the system killed the binary at launch (anti-tamper or
+  // macOS), or it crashed. rogue-hook exits 0 on purpose for every Gemini event.
+  if (!r.error && r.status !== 0) return;
+  if (r.error) {
     writeAll(1, Buffer.from(failOpen));
     process.exit(0);
   }
   writeAll(1, r.stdout);
   writeAll(2, r.stderr);
-  process.exit(r.status);
+  process.exit(0);
 }

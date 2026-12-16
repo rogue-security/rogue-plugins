@@ -159,6 +159,29 @@ printf '#!/bin/sh\nkill -9 $$\n' > "$BIN"
 check "a binary killed at launch: the script answers" '{}' \
   "$(hook PreToolUse '{"tool_name":"Bash"}' ROGUE_BASE_URL="http://127.0.0.1:$PORT" ROGUE_NATIVE_BRIDGE_RETRY=0 2>/dev/null)"
 contains "and sends the payload" '"tool_name":"Bash"' "$(cat "$SRV/posts")"
+
+echo "a binary that crashes: the agent never sees its status, the script does the job"
+printf '#!/bin/sh\nkill -SEGV $$\n' > "$BIN"
+: > "$SRV/posts"
+check "a crash at launch: the script answers, status 0" '{} rc=0' \
+  "$(hook PreToolUse '{"tool_name":"Bash"}' ROGUE_BASE_URL="http://127.0.0.1:$PORT" ROGUE_NATIVE_BRIDGE_RETRY=0 2>/dev/null; echo " rc=$?")"
+contains "and sends the payload" '"tool_name":"Bash"' "$(cat "$SRV/posts")"
+# After it read the input: nothing it wrote reaches the agent, and the script has no payload left.
+printf '#!/bin/sh\ncat >/dev/null\nprintf "{\\"partial\\""\nkill -SEGV $$\n' > "$BIN"
+check "a crash after reading: the script answers, status 0" '{} rc=0' \
+  "$(hook PreToolUse '{"tool_name":"Bash"}' ROGUE_BASE_URL="http://127.0.0.1:$PORT" ROGUE_NATIVE_BRIDGE_RETRY=0 2>/dev/null; echo " rc=$?")"
+printf '#!/bin/sh\ncat >/dev/null\nexit 2\n' > "$BIN"
+check "status 2 outside Kiro is a crash too" '{} rc=0' \
+  "$(hook PreToolUse '{}' ROGUE_BASE_URL="http://127.0.0.1:$PORT" ROGUE_NATIVE_BRIDGE_RETRY=0 2>/dev/null; echo " rc=$?")"
+# A Kiro deny is status 2 on purpose: it reaches the agent, and the script does not run.
+handoff() { # <family> - the hand-off alone; prints "script" when it returns
+  printf '{}' | "$SH" -c '. "$1/scripts/native-bridge.sh"; rogue_native_handoff "$1" "$2" "$2" preToolUse; echo script' \
+    sh "$PLUGIN" "$1" 2>/dev/null
+  echo "rc=$?"
+}
+check "a Kiro deny keeps status 2" 'rc=2' "$(handoff kiro)"
+printf '#!/bin/sh\ncat >/dev/null\nexit 0\n' > "$BIN"
+check "status 0 is the binary's answer" 'rc=0' "$(handoff kiro)"
 cat "$WORK/good-bin" > "$BIN"
 check "the binary runs again" "{\"native\":\"claude PreToolUse root=$PLUGIN\",\"stdin\":{}}" "$(hook PreToolUse '{}')"
 

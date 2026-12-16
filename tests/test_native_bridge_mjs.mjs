@@ -63,13 +63,14 @@ fs.writeFileSync(
 
 // Stub binary: answers --version, echoes its arguments, the plugin root and stdin as the answer, and
 // exits with STUB_EXIT after writing "stub-stderr" when that is set. STUB_KILL kills it at launch,
-// as anti-tamper does.
+// as anti-tamper does; STUB_SEGV crashes it after it read the input and wrote its answer.
 function stub(version) {
   blob = Buffer.from(
     `#!/bin/sh\n[ "$1" = --version ] && { echo "rogue-hook ${version}"; exit 0; }\n` +
       `[ -n "$STUB_KILL" ] && kill -9 $$\n` +
       `[ -n "$STUB_SLEEP" ] && sleep "$STUB_SLEEP"\n` +
       `printf '{"native":"%s root=%s","stdin":%s}' "$*" "$ROGUE_PLUGIN_ROOT" "$(cat)"\n` +
+      `[ -n "$STUB_SEGV" ] && kill -SEGV $$\n` +
       `[ -n "$STUB_EXIT" ] && { printf stub-stderr >&2; exit "$STUB_EXIT"; }\nexit 0\n`,
   );
 }
@@ -179,11 +180,11 @@ test("binary present: every script hands its job, payload and plugin root to it"
   assert.equal(ship.out, `{"native":"ship-logs gemini 1.2.3 root=${PLUGIN}","stdin":}`);
 });
 
-test("stdout, stderr and the exit code are relayed as the binary wrote them", posix, async () => {
-  const r = await hook("BeforeTool", "{}", { STUB_EXIT: "3" });
+test("stdout and stderr are relayed as the binary wrote them", posix, async () => {
+  const r = await hook("BeforeTool", "{}", { STUB_EXIT: "0" });
   assert.equal(r.out, `{"native":"gemini BeforeTool root=${PLUGIN}","stdin":{}}`);
   assert.equal(r.err, "stub-stderr");
-  assert.equal(r.code, 3);
+  assert.equal(r.code, 0);
 });
 
 test("a binary that outlives the budget is killed and the fail-open answer written", posix, async () => {
@@ -197,11 +198,11 @@ test("a binary that outlives the budget is killed and the fail-open answer writt
   assert.ok(Date.now() - started < 4000, "the budget bounds the wait");
 });
 
-test("a binary the system kills or refuses at launch leaves the job to the script", posix, async () => {
+test("a binary the system kills or refuses at launch, or that crashes, leaves the job to the script", posix, async () => {
   const code = `import { nativeHandoff } from ${JSON.stringify(script("native-bridge.mjs"))};
     nativeHandoff(${JSON.stringify(PLUGIN)}, "gemini", ["gemini", "BeforeTool"], { failOpen: "{}" });
     process.stdout.write("script kept the job");`;
-  for (const env of [{ STUB_KILL: "1" }, { STUB_EXIT: "126" }, { STUB_EXIT: "127" }]) {
+  for (const env of [{ STUB_KILL: "1" }, { STUB_EXIT: "126" }, { STUB_EXIT: "127" }, { STUB_EXIT: "3" }, { STUB_SEGV: "1" }]) {
     const r = await run(["--input-type=module", "-e", code], { env });
     assert.equal(r.out, "script kept the job", JSON.stringify(env));
     assert.equal(r.code, 0);
