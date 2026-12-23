@@ -80,7 +80,15 @@ public static class Stub {
 }
 "@
         $out = Join-Path $work "stub-$Version.exe"
-        Add-Type -TypeDefinition $src -OutputAssembly $out -OutputType ConsoleApplication
+        if ($PSVersionTable.PSVersion.Major -lt 6) {
+            Add-Type -TypeDefinition $src -OutputAssembly $out -OutputType ConsoleApplication
+        } else {
+            # pwsh's Add-Type cannot build a console app, so Windows PowerShell 5.1 compiles it.
+            $cs = Join-Path $work "stub-$Version.cs"
+            [IO.File]::WriteAllText($cs, $src)
+            & powershell.exe -NoProfile -NonInteractive -Command "Add-Type -TypeDefinition ([IO.File]::ReadAllText('$cs')) -OutputAssembly '$out' -OutputType ConsoleApplication"
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $out)) { throw "could not compile the stub with Windows PowerShell" }
+        }
         Copy-Item -LiteralPath $out -Destination $blob -Force
     } else {
         $sh = "#!/bin/sh`n[ `"`$1`" = --version ] && [ -n `"`$STUB_HANG`" ] && exec sleep 30`n" +

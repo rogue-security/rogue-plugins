@@ -734,6 +734,11 @@ function Install-NativeBridge {
     $exe = if ($PSVersionTable.PSVersion.Major -lt 6 -or $IsWindows) { 'rogue-hook.exe' } else { 'rogue-hook' }
     $nativeExe = [IO.Path]::Combine($env:USERPROFILE, '.rogue', 'bin', $exe)
     $outcome = [System.IO.Path]::GetTempFileName()
+    # Restored after each attempt: under `iwr | iex` this runs in the caller's own session.
+    $saved = @{}
+    foreach ($n in 'ROGUE_NATIVE_BRIDGE_RETRY', 'ROGUE_NATIVE_BRIDGE_OUTCOME') {
+        $saved[$n] = [Environment]::GetEnvironmentVariable($n, 'Process')
+    }
     foreach ($root in $Roots) {
         if (-not (Test-Path -LiteralPath (Join-Path $root 'rogue-hook.json') -PathType Leaf)) { continue }
         $ps1 = [IO.Path]::Combine($root, 'scripts', 'native-bridge-install.ps1')
@@ -747,7 +752,7 @@ function Install-NativeBridge {
         } elseif ((Test-Path -LiteralPath $mjs -PathType Leaf) -and (Get-Command node -ErrorAction SilentlyContinue)) {
             & node $mjs $root | Out-Null
         } else { $ran = $false }
-        Remove-Item Env:ROGUE_NATIVE_BRIDGE_RETRY, Env:ROGUE_NATIVE_BRIDGE_OUTCOME -ErrorAction SilentlyContinue
+        foreach ($n in $saved.Keys) { [Environment]::SetEnvironmentVariable($n, $saved[$n], 'Process') }
         # An installer that stopped before an attempt (another holds the lock) writes no outcome.
         if ($ran -and ((Get-Item -LiteralPath $outcome).Length -gt 0 -or (Test-Path -LiteralPath $nativeExe -PathType Leaf))) { break }
     }

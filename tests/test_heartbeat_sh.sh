@@ -71,7 +71,7 @@ clear_stamp() { rm -rf "${STAMP%/*}"; }
 # The native bridge has no beacon: presence rides on every hook event's x-rogue-* headers, so its
 # heartbeat (the log shipper, and the update check at session start) never posts /hooks/status and
 # keeps no beacon stamp. Scripts running without it still post the beacon, throttled as above.
-if bridge_native; then
+if bridge_native claude; then
 echo "── the native heartbeat posts no /hooks/status ────────────────────────"
 clear_stamp
 for t in SessionStart Stop; do
@@ -169,7 +169,7 @@ echo "── a missing beacon library fails OPEN, not closed ──────�
 # covers a partial install and an older tree that predates the extraction.
 # Script-only: the native bridge carries its throttle inside the binary, so there is no library
 # to lose.
-if ! bridge_native; then
+if ! bridge_native claude; then
 mv "$ROOT/scripts/beacon.sh" "$TMPROOT/beacon.sh.hidden"
 set_stamp "$(date -u +%s)"
 check "no beacon.sh means the Stop beacon still fires" "1" "$(beacons Stop '')"
@@ -300,7 +300,7 @@ kiro_beacon() {
   cat "$TMPROOT/kiro-cap"/body.* 2>/dev/null
 }
 has() { case "$1" in *"$2"*) echo yes ;; *) echo no ;; esac; }
-if bridge_native; then
+if bridge_native kiro; then
   for t in SessionStart Stop; do
     check "a native kiro $t heartbeat posts no /hooks/status" "no" \
       "$(has "$(kiro_beacon kiro_cli "$t")" /api/v1/hooks/status)"

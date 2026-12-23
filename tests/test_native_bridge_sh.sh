@@ -237,16 +237,23 @@ rm -f "$BIN"
 
 echo "an update lock held by the binary: the installer leaves the work to it"
 LOCKFILE="$HOME/.rogue/.self-update.lock"
-# Waited for, not killed: flock(1) hands the lock to its command, which would outlive it.
+# The holder reports once it has the lock and keeps it until told to let go (30s at most). Released,
+# not killed: flock(1) hands the lock to its command, which would outlive it.
+READY="$WORK/lock-ready"; RELEASE="$WORK/lock-release"; rm -f "$READY" "$RELEASE"
 if command -v flock >/dev/null 2>&1; then
-  flock "$LOCKFILE" sleep 3 & HOLDER=$!
+  flock "$LOCKFILE" sh -c ': > "$1"; i=0; while [ ! -e "$2" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done' \
+    sh "$READY" "$RELEASE" & HOLDER=$!
 else
-  perl -MFcntl=:flock -e 'open(my $l, ">>", shift) or die; flock($l, LOCK_EX) or die; sleep 3' "$LOCKFILE" & HOLDER=$!
+  perl -MFcntl=:flock -e 'my ($f, $r, $q) = @ARGV; open(my $l, ">>", $f) or die; flock($l, LOCK_EX) or die;
+    open(my $s, ">", $r) or die; close $s; for (1..300) { last if -e $q; select(undef, undef, undef, 0.1) }' \
+    "$LOCKFILE" "$READY" "$RELEASE" & HOLDER=$!
 fi
-sleep 1
+for _ in $(seq 1 100); do [ -e "$READY" ] && break; sleep 0.1; done
+check "the holder took the lock" "yes" "$([ -e "$READY" ] && echo yes || echo no)"
 install
 check "no request while it is held" "" "$(cat "$SRV/requests")"
 check "nothing installed" "absent" "$(installed)"
+: > "$RELEASE"
 wait "$HOLDER" 2>/dev/null || true
 install
 check "installed once it is free" "rogue-hook 0.1.0" "$(reported)"

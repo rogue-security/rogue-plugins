@@ -105,7 +105,7 @@ fi
 check "one log line on a relayed answer" \
   "provider=codex surface=codex_cli event=PreToolUse outcome_raw=$DENY http=200 rc=0" "$LOG"
 
-start_mock "$(printf '{"decision":"block","reason":"x"}\n\n')"
+start_mock $'{"decision":"block","reason":"x"}\n\n'
 run UserPromptSubmit '{"prompt":"hi"}'
 stdout_is "trailing newlines dropped from the relayed body" "%s" '{"decision":"block","reason":"x"}'
 

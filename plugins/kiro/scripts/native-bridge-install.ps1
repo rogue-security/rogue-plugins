@@ -22,6 +22,38 @@ if (-not $onWindows) {
 }
 $home_ = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
 
+function ConvertFrom-ShellQuoted {
+    # Decode one shell "word" the way the hooks do, so a value resolves as theirs does. The
+    # files are written POSIX single-quoted with '\'' escapes (setup.ps1) or by printf %q (setup.sh).
+    param([string]$Value)
+    if ($null -eq $Value) { return $Value }
+    $decoded = [System.Text.StringBuilder]::new()
+    $index = 0
+    $length = $Value.Length
+    $state = 'normal'
+    while ($index -lt $length) {
+        $char = $Value[$index]
+        switch ($state) {
+            'single' { if ($char -eq "'") { $state = 'normal' } else { [void]$decoded.Append($char) } }
+            'double' {
+                if ($char -eq '"') { $state = 'normal' }
+                elseif ($char -eq '\' -and ($index + 1) -lt $length -and ('"\$`'.IndexOf($Value[$index+1]) -ge 0)) {
+                    [void]$decoded.Append($Value[$index+1]); $index++
+                }
+                else { [void]$decoded.Append($char) }
+            }
+            default {
+                if ($char -eq "'") { $state = 'single' }
+                elseif ($char -eq '"') { $state = 'double' }
+                elseif ($char -eq '\' -and ($index + 1) -lt $length) { [void]$decoded.Append($Value[$index+1]); $index++ }
+                else { [void]$decoded.Append($char) }
+            }
+        }
+        $index++
+    }
+    return $decoded.ToString()
+}
+
 # Same env file rule as the hooks, read first so ROGUE_NATIVE_BRIDGE_DIR resolves as theirs does: the
 # first trusted file holding ROGUE_API_KEY is used alone. Without the trust helper no file is read.
 try { . ([scriptblock]::Create((Get-Content -Raw -LiteralPath (Join-Path $Root 'scripts/env-file.ps1') -ErrorAction Stop))) } catch {}
@@ -31,8 +63,8 @@ $files = if (Get-Command Test-RogueEnvFile -ErrorAction SilentlyContinue) { @($m
 foreach ($f in $files) {
     if (-not (Test-RogueEnvFile $f -System:($f -eq $machine))) { continue }
     $vals = @{}
-    foreach ($line in (Get-Content -LiteralPath $f)) {
-        if ($line -match '^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { $vals[$Matches[1]] = $Matches[2].Trim().Trim("'").Trim('"') }
+    foreach ($line in (Get-Content -LiteralPath $f -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+        if ($line -match '^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { $vals[$Matches[1]] = ConvertFrom-ShellQuoted ($Matches[2].Trim()) }
     }
     if (-not ([string]$vals['ROGUE_API_KEY']).Trim()) { continue }
     foreach ($k in @($creds.Keys)) { if ($vals.ContainsKey($k)) { $creds[$k] = $vals[$k] } }

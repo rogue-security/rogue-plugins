@@ -4,7 +4,14 @@
 # records requests with a fake `curl` points the bridge at tests/capture_server.py instead, which
 # writes the same capture files. bridge_capture <cap-dir> <code> [calls-file] sets up one run and
 # prints the base URL to use; in script mode it prints nothing and the fake curl does the work.
-bridge_native() { [ "${ROGUE_TEST_BRIDGE:-script}" = native ]; }
+# bridge_native [family]: with a family, also false when conformance.sh left that family out
+# (ROGUE_NATIVE_BRIDGE_<FAMILY>=0), so a suite covering two families expects each one's own bridge.
+bridge_native() {
+  [ "${ROGUE_TEST_BRIDGE:-script}" = native ] || return 1
+  [ -n "${1:-}" ] || return 0
+  set -- "ROGUE_NATIVE_BRIDGE_$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+  [ "${!1:-}" != 0 ]
+}
 
 BRIDGE_CTRL=""
 BRIDGE_URL=""
