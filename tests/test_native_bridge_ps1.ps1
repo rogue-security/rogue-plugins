@@ -439,6 +439,23 @@ function Invoke-WebRequest {
     $out = Invoke-Bootstrap @($noVersion, $plugin)
     Check 'a plugin whose installer makes no attempt is passed over' $true (Get-Installed)
     Contains 'and says so' 'Native bridge -> ' $out
+
+    # Under `iwr | iex` install.ps1 runs in the caller's session, so the caller's values come back,
+    # also when an installer cannot even be started.
+    function Invoke-CallerEnv {
+        param([string]$Root, [string]$Prelude = '')
+        Remove-Item -LiteralPath (Join-Path $binDir $exe), (Join-Path (Join-Path $sbHome '.rogue') '.native-bridge-attempt') -ErrorAction SilentlyContinue
+        $q = $Root.Replace("'", "''")
+        (Invoke-Fresh -Code ("`$env:ROGUE_INSTALL_LIB_ONLY = '1'; . '$installPs1'; $Prelude; " +
+            "`$env:ROGUE_NATIVE_BRIDGE_RETRY = 'caller'; Remove-Item Env:ROGUE_NATIVE_BRIDGE_OUTCOME -ErrorAction SilentlyContinue; " +
+            "Install-NativeBridge @('$q') | Out-Null; 'retry=[' + `$env:ROGUE_NATIVE_BRIDGE_RETRY + '] outcome=[' + `$env:ROGUE_NATIVE_BRIDGE_OUTCOME + ']'")).Out
+    }
+    Contains "an attempt restores the caller's values" 'retry=[caller] outcome=[]' (Invoke-CallerEnv $plugin)
+    $mjsOnly = Join-Path $work 'mjs-only'
+    Copy-Item -Recurse -LiteralPath $plugin -Destination $mjsOnly
+    Remove-Item -LiteralPath (Join-Path $mjsOnly 'scripts/native-bridge-install.ps1')
+    [IO.File]::WriteAllText((Join-Path $mjsOnly 'scripts/native-bridge-install.mjs'), '')
+    Contains "so does an installer that fails to start" 'retry=[caller] outcome=[]' (Invoke-CallerEnv $mjsOnly "function node { throw 'cannot start' }")
 } finally {
     if ($server) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
     Remove-Item -Recurse -Force -LiteralPath $work -ErrorAction SilentlyContinue

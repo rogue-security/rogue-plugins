@@ -747,12 +747,14 @@ function Install-NativeBridge {
         $env:ROGUE_NATIVE_BRIDGE_RETRY = '0'
         $env:ROGUE_NATIVE_BRIDGE_OUTCOME = $outcome
         $ran = $true
-        if (Test-Path -LiteralPath $ps1 -PathType Leaf) {
-            & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $ps1 $root | Out-Null
-        } elseif ((Test-Path -LiteralPath $mjs -PathType Leaf) -and (Get-Command node -ErrorAction SilentlyContinue)) {
-            & node $mjs $root | Out-Null
-        } else { $ran = $false }
-        foreach ($n in $saved.Keys) { [Environment]::SetEnvironmentVariable($n, $saved[$n], 'Process') }
+        try {
+            if (Test-Path -LiteralPath $ps1 -PathType Leaf) {
+                & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $ps1 $root | Out-Null
+            } elseif ((Test-Path -LiteralPath $mjs -PathType Leaf) -and (Get-Command node -ErrorAction SilentlyContinue)) {
+                & node $mjs $root | Out-Null
+            } else { $ran = $false }
+        } catch { $ran = $false }
+        finally { foreach ($n in $saved.Keys) { [Environment]::SetEnvironmentVariable($n, $saved[$n], 'Process') } }
         # An installer that stopped before an attempt (another holds the lock) writes no outcome.
         if ($ran -and ((Get-Item -LiteralPath $outcome).Length -gt 0 -or (Test-Path -LiteralPath $nativeExe -PathType Leaf))) { break }
     }
