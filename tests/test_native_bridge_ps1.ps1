@@ -240,7 +240,10 @@ function Invoke-WebRequest {
     $altHome = Join-Path $work 'alt-home'
     $altDir = Join-Path $work 'alt-bin'
     New-Item -ItemType Directory -Force -Path $altHome | Out-Null
-    [IO.File]::WriteAllText((Join-Path $altHome '.rogue-env'), "export ROGUE_API_KEY=test-key`nexport ROGUE_BASE_URL=http://127.0.0.1:$port`nexport ROGUE_NATIVE_BRIDGE_DIR=$altDir`n")
+    # Quoted as the installers write it: unquoted, the shell (and the hooks' decoder) would read a
+    # Windows path's backslashes as escapes.
+    $altDirQuoted = "'" + $altDir.Replace("'", "'\''") + "'"
+    [IO.File]::WriteAllText((Join-Path $altHome '.rogue-env'), "export ROGUE_API_KEY=test-key`nexport ROGUE_BASE_URL=http://127.0.0.1:$port`nexport ROGUE_NATIVE_BRIDGE_DIR=$altDirQuoted`n")
     if (-not $onWindows) { & chmod 600 (Join-Path $altHome '.rogue-env') }
     Invoke-Install @{ HOME = $altHome; USERPROFILE = $altHome }
     Check 'the installer installs there' $true (Get-Installed $altDir)
