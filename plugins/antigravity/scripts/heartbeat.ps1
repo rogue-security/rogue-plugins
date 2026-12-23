@@ -33,7 +33,7 @@ $baseUrl    = ''
 $actorName  = ''
 $actorEmail = ''
 $ver        = 'unknown'   # plugin version, from the bundled VERSION file
-$agent      = ''          # which of the three surfaces this install reports for
+$surface    = ''          # which of the three surfaces this install reports for (not $agent: PowerShell names ignore case, so it would overwrite -Agent)
 
 function Dbg { param([string]$Msg) if ($env:ROGUE_DEBUG) { [Console]::Error.WriteLine("[rogue-heartbeat] $Msg") } }
 
@@ -195,17 +195,17 @@ function Resolve-Version {
 #    tell which is running and picks the CLI whenever it sits alongside another.
 #    Validated, not trusted verbatim: the value ends up in a roster row. ──
 function Resolve-Surface {
-    $script:agent = $Agent
-    if (@('antigravity', 'antigravity_ide', 'antigravity_cli') -contains $script:agent) { return }
+    $script:surface = $Agent
+    if (@('antigravity', 'antigravity_ide', 'antigravity_cli') -contains $script:surface) { return }
     # Default to the 2.0 app — the current flagship; flip to the CLI surface if
     # the `agy` binary is on PATH or the CLI's config dir exists.
-    $script:agent = 'antigravity'
+    $script:surface = 'antigravity'
     $agyCmd = Get-Command agy -ErrorAction SilentlyContinue
     $agyCliDir = Join-Path $env:USERPROFILE '.gemini\antigravity-cli'
-    if ($agyCmd -or (Test-Path -LiteralPath $agyCliDir)) { $script:agent = 'antigravity_cli' }
+    if ($agyCmd -or (Test-Path -LiteralPath $agyCliDir)) { $script:surface = 'antigravity_cli' }
 }
 
-# The stamp slug is `antigravity`, the log file's name, and NOT $agent: the three
+# The stamp slug is `antigravity`, the log file's name, and NOT $surface: the three
 # surfaces (the 2.0 app, the IDE, the agy CLI) share one install and one log, so they
 # must share one throttle window too - a per-surface stamp would let a machine with
 # two of them installed beacon twice as often as configured.
@@ -224,7 +224,7 @@ function Send-Heartbeat {
 
     $body = @{
         agent_family = 'antigravity'
-        agent        = $agent
+        agent        = $surface
         version      = $ver
         host         = $host_
         actor_email  = [string]$actorEmail
@@ -286,6 +286,15 @@ function Start-LogShipper {
 
 # ── main ───────────────────────────────────────────────────────────────────
 # Same order as heartbeat.sh: stand down, configure, then fire and forget.
+# The native bridge sends the beacon and ships the log itself once it is
+# installed. $Agent is the surface hook.ps1 resolved; the bridge validates it.
+function Invoke-NativeHandoff {
+    try { . ([scriptblock]::Create((Get-Content -Raw -LiteralPath (Join-Path $script:pluginRoot 'scripts/native-bridge.ps1') -ErrorAction Stop))) }
+    catch { return }
+    Invoke-RogueNativeHandoff -Root $script:pluginRoot -Family antigravity `
+        -Arguments @('heartbeat', 'antigravity', $Trigger, $Agent) -Settings $creds -BudgetMs 60000 -FailOpen ''
+}
+
 function Invoke-Main {
     Initialize-Tls
     Stop-OnNonWindows
@@ -306,6 +315,7 @@ function Invoke-Main {
     Import-Credentials
     Initialize-Beacon  # after the env files are parsed so they can set the interval
     Assert-ApiKey      # exits 0 when this install is not configured
+    Invoke-NativeHandoff
     Resolve-BaseUrl
     Resolve-Actor
     Resolve-Version
