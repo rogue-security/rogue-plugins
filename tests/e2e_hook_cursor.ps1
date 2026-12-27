@@ -25,6 +25,11 @@ if ($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows) {
     exit 0
 }
 
+# Both outrank the sandbox's .rogue-env, so the events would go to a real server with a real key.
+foreach ($realEnv in 'C:\ProgramData\rogue\env', (Join-Path $pluginRoot 'env')) {
+    if (Test-Path -LiteralPath $realEnv) { Write-Host "FAIL: $realEnv overrides the sandbox; run this without it"; exit 1 }
+}
+
 $touched = @([Environment]::GetEnvironmentVariables().Keys | Where-Object { $_ -like 'ROGUE_*' }) +
     @('USERPROFILE', 'CURSOR_PLUGIN_ROOT', 'ROGUE_NATIVE_BRIDGE') | Select-Object -Unique
 $original = @{}
