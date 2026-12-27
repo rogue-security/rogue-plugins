@@ -1066,27 +1066,20 @@ if ($null -ne $hbUnthrottled) {
         # deciding and stamping are one call so a caller cannot leave the window
         # permanently open by forgetting the second half.
         if (Request-RogueBeaconSlot -Slug 'cursor' -Unthrottled $hbUnthrottled) {
-            Dbg "heartbeat POST $hbUrl ver=$hbVer host=$hbHost"
+            Dbg "heartbeat POST $hbUrl ver=$pluginVersion host=$hostName"
             $hbBytes = [System.Text.Encoding]::UTF8.GetBytes($hbBody)
             $r = Invoke-WebRequest -Uri $hbUrl -Method Post `
                 -Headers $hbHeaders -ContentType 'application/json' -Body $hbBytes `
                 -UseBasicParsing -TimeoutSec 10 -ErrorAction Stop
             Dbg "heartbeat HTTP $($r.StatusCode)"
-            Log "heartbeat=$($r.StatusCode) ver=$hbVer"
+            Log "heartbeat=$($r.StatusCode) ver=$pluginVersion"
         } else {
             # Logged, unlike the other plugins' silent throttle, because this is the
             # only plugin whose beacon decision happens in the dispatcher - so the
             # hook log is where an operator can see it at all. Matches hook.sh.
             Dbg 'heartbeat throttled'
-            Log "heartbeat=throttled ver=$hbVer"
+            Log "heartbeat=throttled ver=$pluginVersion"
         }
-        Dbg "heartbeat POST $hbUrl ver=$pluginVersion host=$hostName"
-        $hbBytes = [System.Text.Encoding]::UTF8.GetBytes($hbBody)
-        $r = Invoke-WebRequest -Uri $hbUrl -Method Post `
-            -Headers $hbHeaders -ContentType 'application/json' -Body $hbBytes `
-            -UseBasicParsing -TimeoutSec 10 -ErrorAction Stop
-        Dbg "heartbeat HTTP $($r.StatusCode)"
-        Log "heartbeat=$($r.StatusCode) ver=$pluginVersion"
     } catch {
         Dbg "heartbeat POST failed: $($_.Exception.Message)"
         Log "heartbeat=fail ver=$pluginVersion error=`"$(Sanitize $_.Exception.Message)`""
@@ -1120,7 +1113,7 @@ if ($null -ne $hbUnthrottled) {
             $env:ROGUE_SHIPPER_SCRIPT  = $shipScript
             $env:ROGUE_SHIPPER_ROOT    = $pluginRoot
             $env:ROGUE_SHIPPER_SLUG    = 'cursor'
-            $env:ROGUE_SHIPPER_VERSION = [string]$hbVer
+            $env:ROGUE_SHIPPER_VERSION = [string]$pluginVersion
             $env:ROGUE_SHIPPER_FAMILY  = 'cursor'
             $inner = '& ([scriptblock]::Create((Get-Content -Raw -LiteralPath $env:ROGUE_SHIPPER_SCRIPT)))' +
                      ' $env:ROGUE_SHIPPER_ROOT $env:ROGUE_SHIPPER_SLUG' +
