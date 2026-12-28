@@ -59,7 +59,9 @@ $shipperKnobs = @('ROGUE_API_KEY', 'ROGUE_BASE_URL', 'ROGUE_ACTOR_EMAIL', 'ROGUE
 # rest of that session. tests/e2e_ship_logs.sh has no such problem because it passes
 # every value through `env` in a subshell; PowerShell has no equivalent form, so the
 # save/restore is explicit.
-$touchedVars = $shipperKnobs + @('CLAUDE_PLUGIN_ROOT', 'CLAUDE_CODE_ENTRYPOINT',
+$touchedVars = $shipperKnobs + @('ROGUE_NATIVE_BRIDGE', 'ROGUE_SHIPPER_SCRIPT', 'ROGUE_SHIPPER_ROOT',
+                                 'ROGUE_SHIPPER_SLUG', 'ROGUE_SHIPPER_VERSION', 'ROGUE_SHIPPER_FAMILY',
+                                 'CLAUDE_PLUGIN_ROOT', 'CLAUDE_CODE_ENTRYPOINT',
                                  'E2E_API_KEY', 'ROGUE_E2E_ROOT', 'ROGUE_E2E_SCRIPT')
 $originalEnv = @{}
 foreach ($name in $touchedVars) {
@@ -77,6 +79,8 @@ New-Item -ItemType Directory -Path $sandboxHome -Force | Out-Null
 
 $realUserProfile = $env:USERPROFILE
 $env:USERPROFILE = $sandboxHome
+# This suite tests the script, so it must not install or hand off to rogue-hook.
+$env:ROGUE_NATIVE_BRIDGE = '0'
 $receiver = $null
 
 try {
@@ -321,6 +325,69 @@ Check 'with the caller''s slug' 'claude' (LastEnvelopeField 'shipper')
 Check 'reporting the plugin version, not "unknown"' 'False' `
     ([string]((LastEnvelopeField 'shipper_version') -eq 'unknown'))
 
+# ── every plugin's own launch command ships only that plugin's log ─────────
+Write-Host ''
+Write-Host '== each plugin ships its own log and no other agent''s'
+$allLogs = @('claude', 'codex', 'cursor', 'gemini', 'copilot', 'antigravity', 'kiro', 'muse', 'cortex', 'grok_build')
+$launchers = @(
+    @{ file = 'rogue/scripts/heartbeat.ps1';       slug = 'claude';      family = 'claude' }
+    @{ file = 'codex/scripts/heartbeat.ps1';       slug = 'codex';       family = 'openai' }
+    @{ file = 'copilot/scripts/heartbeat.ps1';     slug = 'copilot';     family = 'copilot' }
+    @{ file = 'antigravity/scripts/heartbeat.ps1'; slug = 'antigravity'; family = 'antigravity' }
+    @{ file = 'kiro/scripts/heartbeat.ps1';        slug = 'kiro';        family = 'kiro' }
+    @{ file = 'cursor/scripts/hook.ps1';           slug = 'cursor';      family = 'cursor' }
+    @{ file = 'muse/scripts/hook.ps1';             slug = 'muse';        family = 'muse' }
+    @{ file = 'cortex/scripts/hook.ps1';           slug = 'cortex';      family = 'cortex' }
+    @{ file = 'grok-build/scripts/hook.ps1';       slug = 'grok_build';  family = 'grok_build' }
+)
+function New-HomeWithAllLogs {
+    param([string]$Name)
+    $newHome = Join-Path $sandbox $Name
+    $logs = Join-Path (Join-Path $newHome '.rogue') 'logs'
+    New-Item -ItemType Directory -Path $logs -Force | Out-Null
+    foreach ($log in $allLogs) {
+        [System.IO.File]::WriteAllText((Join-Path $logs "$log.log"),
+            "2026-08-12T00:00:01Z provider=$log event=PreToolUse outcome=allow n=1`n",
+            (New-Object System.Text.UTF8Encoding($false)))
+    }
+    return $newHome
+}
+# Accepted uploads after the first $Skip, as file|shipper|version|family.
+function Get-UploadsAfter {
+    param([int]$Skip)
+    $lines = @(Get-Content -LiteralPath $envelopeFile | Where-Object { $_ -match '"kind":"logs"' } | Select-Object -Skip $Skip)
+    return (@($lines | ForEach-Object {
+        $e = $_ | ConvertFrom-Json
+        "$($e.log_file)|$($e.shipper)|$($e.shipper_version)|$($e.agent_family)"
+    }) -join ' ')
+}
+$env:ROGUE_API_KEY = 'e2e-key'
+$env:ROGUE_ACTOR_EMAIL = 'launch@rogue.security'
+$env:ROGUE_ACTOR_NAME = 'Launch Person'
+foreach ($launcher in $launchers) {
+    $env:USERPROFILE = New-HomeWithAllLogs "launch-$($launcher.slug)"
+    $source = Get-Content -Raw -LiteralPath (Join-Path $repo "plugins/$($launcher.file)")
+    # The plugin's own command, read from the plugin: a copy here would not notice a change there.
+    if ($source -notmatch '(?s)(\$inner = [''"][&.] \(\[scriptblock\].*?)\r?\n\s*\$(?:encoded|psExe)\b') {
+        Fail "$($launcher.file): no launch command found"; continue
+    }
+    . ([scriptblock]::Create($Matches[1]))
+    $pluginDir = Join-Path $repo ('plugins/' + ($launcher.file -split '/')[0])
+    $env:ROGUE_SHIPPER_SCRIPT = Join-Path $pluginDir 'scripts/ship-logs.ps1'
+    $env:ROGUE_SHIPPER_ROOT = $pluginDir
+    $env:ROGUE_SHIPPER_SLUG = $launcher.slug
+    $env:ROGUE_SHIPPER_VERSION = '9.9.9'
+    $env:ROGUE_SHIPPER_FAMILY = $launcher.family
+    $launchBefore = Envelopes
+    $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($inner))
+    Start-Process -FilePath 'powershell' -NoNewWindow -Wait `
+        -ArgumentList '-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded
+    Check "$($launcher.slug) ships only $($launcher.slug).log" `
+        "$($launcher.slug).log|$($launcher.slug)|9.9.9|$($launcher.family)" (Get-UploadsAfter $launchBefore)
+}
+Remove-Item Env:ROGUE_API_KEY, Env:ROGUE_ACTOR_EMAIL, Env:ROGUE_ACTOR_NAME, Env:ROGUE_SHIPPER_SLUG,
+    Env:ROGUE_SHIPPER_VERSION, Env:ROGUE_SHIPPER_FAMILY -ErrorAction SilentlyContinue
+
 # ── an unconfigured install ships nothing ──────────────────────────────────
 Write-Host ''
 Write-Host '== an unconfigured install ships nothing'
@@ -348,12 +415,7 @@ Check 'no API key -> no upload' ([string]$unconfiguredBefore) ([string](Envelope
 # skips before it makes any request.)
 Write-Host ''
 Write-Host '== the documented Windows support snippet reads the bundled env'
-$snippetHome = Join-Path $sandbox 'home4'
-New-Item -ItemType Directory -Path (Join-Path (Join-Path $snippetHome '.rogue') 'logs') -Force | Out-Null
-[System.IO.File]::WriteAllText(
-    (Join-Path (Join-Path (Join-Path $snippetHome '.rogue') 'logs') 'claude.log'),
-    "2026-08-12T00:00:09Z provider=claude event=PreToolUse outcome=allow snippet=1`n",
-    (New-Object System.Text.UTF8Encoding($false)))
+$snippetHome = New-HomeWithAllLogs 'home4'
 
 # A plugin tree that looks like an install: scripts/ship-logs.ps1 plus the bundled
 # env file that is FIRST in the credential chain.
@@ -386,8 +448,10 @@ else {
     $env:ROGUE_ACTOR_NAME = 'Snippet Person'
     $snippetBefore = Envelopes
     & ([scriptblock]::Create($snippet)) | Out-Null
-    Check 'the snippet uploaded using the bundled env' `
-        ([string]($snippetBefore + 1)) ([string](Envelopes))
+    # No slug means every log, under the name the server accepts for a run without a plugin.
+    Check 'the snippet uploaded every log using the bundled env' `
+        ((@($allLogs | ForEach-Object { "$_.log|unknown|unknown|" }) | Sort-Object) -join ' ') `
+        ((@((Get-UploadsAfter $snippetBefore) -split ' ') | Sort-Object) -join ' ')
     Check 'and under the actor it inherited' 'snippet@rogue.security' (LastEnvelopeField 'actor_email')
     Remove-Item Env:CLAUDE_PLUGIN_ROOT, Env:ROGUE_ACTOR_EMAIL, Env:ROGUE_ACTOR_NAME -ErrorAction SilentlyContinue
 }

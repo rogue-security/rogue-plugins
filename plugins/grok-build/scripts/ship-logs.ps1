@@ -47,6 +47,12 @@ param(
     [string]$ShipperVersion = '',
     [string]$AgentFamily = ''
 )
+# The callers run this as `& ([scriptblock]::Create(...))`, which binds param() one scope
+# below $script:. Everything past this point reads and writes the $script: copies.
+$script:PluginRoot = $PluginRoot
+$script:ShipperSlug = $ShipperSlug
+$script:ShipperVersion = $ShipperVersion
+$script:AgentFamily = $AgentFamily
 
 $ErrorActionPreference = 'SilentlyContinue'
 # Invoke-WebRequest renders a progress bar that, with stdout/stderr redirected
@@ -137,7 +143,7 @@ function Write-ShipLog {
         $timeStamp = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
         [System.IO.File]::AppendAllText(
             $script:selfLogFile,
-            "$timeStamp provider=$ShipperSlug event=ShipLogs $Message`n",
+            "$timeStamp provider=$($script:ShipperSlug) event=ShipLogs $Message`n",
             (New-Object System.Text.UTF8Encoding($false)))
     } catch {}
 }
@@ -295,11 +301,9 @@ function Test-ShouldStandDown {
 
 # -- stage 2: arguments -----------------------------------------------------
 function Initialize-Args {
-    # param() variables live in the SCRIPT scope, so $script:ShipperSlug and
-    # $ShipperSlug are the same variable - which is why these writes must be
-    # $script:-qualified. A bare `$ShipperSlug = ...` inside a function creates a
-    # function-local copy that vanishes on return, with no error and no symptom
-    # until every envelope reports the wrong slug.
+    # $script:-qualified, always: a bare `$ShipperSlug = ...` inside a function creates
+    # a function-local copy that vanishes on return, with no error, and a bare read can
+    # find the caller's untouched param() value instead of the one resolved here.
     if (-not $script:PluginRoot) {
         # Self-locate so the BUNDLED env file is still read on a no-argument run.
         # $PSCommandPath is empty under [scriptblock]::Create, so fall back to cwd.
@@ -330,7 +334,7 @@ $SHIP_ENV_VARS = @(
     'ROGUE_SHIP_ALL')
 
 function Import-ShipEnv {
-    $envLibrary = Join-Path $PluginRoot 'scripts/env-file.ps1'
+    $envLibrary = Join-Path $script:PluginRoot 'scripts/env-file.ps1'
     if ($PSCommandPath) { $envLibrary = Join-Path (Split-Path -Parent $PSCommandPath) 'env-file.ps1' }
     # Fail open: with no readable helper, leave a no-op reader behind so the env
     # files are skipped instead of the whole credential block dying on the load.
@@ -343,7 +347,7 @@ function Import-ShipEnv {
     }
     $envFiles = @(
         'C:\ProgramData\rogue\env',
-        (Join-Path $PluginRoot 'env'),
+        (Join-Path $script:PluginRoot 'env'),
         (Join-Path (Get-UserHome) '.rogue-env'))
     foreach ($envFile in $envFiles) {
         if (-not $envFile -or -not (Test-Path -LiteralPath $envFile)) { continue }
@@ -420,9 +424,9 @@ function Resolve-Knobs {
     if (-not $configuredLogDir) { $configuredLogDir = Join-Path (Join-Path (Get-UserHome) '.rogue') 'logs' }
     $script:logDir = $configuredLogDir
     $script:exactLogFile = [string]$script:creds['ROGUE_LOG_FILE']
-    if ($ShipperSlug -ne 'unknown') {
+    if ($script:ShipperSlug -ne 'unknown') {
         if ($script:exactLogFile) { $script:selfLogFile = $script:exactLogFile }
-        else { $script:selfLogFile = Join-Path $script:logDir "$ShipperSlug.log" }
+        else { $script:selfLogFile = Join-Path $script:logDir "$($script:ShipperSlug).log" }
     }
     $script:apiKey = [string]$script:creds['ROGUE_API_KEY']
     $baseUrl = [string]$script:creds['ROGUE_BASE_URL']
@@ -484,7 +488,7 @@ function Get-TargetLogFiles {
         }
         return $found
     }
-    return @((Join-Path $script:logDir "$ShipperSlug.log"))
+    return @((Join-Path $script:logDir "$($script:ShipperSlug).log"))
 }
 
 # `agent_family` is a FALLBACK HINT, not the key: the server attributes each line
@@ -495,8 +499,8 @@ function Get-TargetLogFiles {
 function Get-FamilyForFile {
     param([string]$BaseName)
     if ($script:exactLogFile) { return '' }
-    if ($BaseName -ne "$ShipperSlug.log") { return '' }
-    return [string]$AgentFamily
+    if ($BaseName -ne "$($script:ShipperSlug).log") { return '' }
+    return [string]$script:AgentFamily
 }
 
 # -- stage 6: throttle, lock ------------------------------------------------
@@ -803,8 +807,8 @@ function Send-ChunkRequest {
         host           = [string]$script:hostName
         actor_email    = [string]$script:actorEmail
         actor_name     = [string]$script:actorName
-        shipper        = [string]$ShipperSlug
-        shipper_version = [string]$ShipperVersion
+        shipper        = [string]$script:ShipperSlug
+        shipper_version = [string]$script:ShipperVersion
         log_file       = [string]$script:targetBaseName
         offset         = $Offset
         bytes          = $Count

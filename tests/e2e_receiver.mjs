@@ -92,6 +92,14 @@ const server = http.createServer((req, res) => {
         res.end("{}");
         return;
       }
+      // The API refuses an empty value in any of these, so a lenient receiver would hide it.
+      const required = ["host", "actor_email", "shipper", "shipper_version", "log_file"];
+      if (required.some((field) => !envelope[field])) {
+        recordEnvelope("logs-rejected", { ...envelope, http: 400 });
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end("{}");
+        return;
+      }
       recordEnvelope(code >= 200 && code < 300 ? "logs" : "logs-rejected", {
         ...envelope,
         http: code,
