@@ -73,7 +73,8 @@ function Set-TestTrust {
 # The stub answers --version (never, with STUB_HANG), echoes its arguments, ROGUE_PLUGIN_ROOT and
 # stdin, writes "err" to stderr and exits 2 when the first argument is "kiro" (the one family that
 # denies by exit code). With STUB_SLEEP=<s> it first writes half an answer and sleeps; with
-# STUB_EXIT=<n> it exits n after answering, as a crash would.
+# STUB_EXIT=<n> it exits n after answering, as a crash would. On Windows STUB_RAN=<file> makes
+# --version write that file.
 # On Windows $Signer names the certificate it is signed with; '' leaves it unsigned.
 function New-Stub {
     param([string]$Version, [string]$Signer = 'Qualifire inc.')
@@ -84,6 +85,8 @@ using System; using System.IO; using System.Text;
 public static class Stub {
     public static int Main(string[] a) {
         if (a.Length > 0 && a[0] == "--version") {
+            var ran = Environment.GetEnvironmentVariable("STUB_RAN");
+            if (!string.IsNullOrEmpty(ran)) File.WriteAllText(ran, "");
             if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("STUB_HANG"))) System.Threading.Thread.Sleep(30000);
             Console.Out.Write("rogue-hook $Version\n"); return 0;
         }
@@ -414,13 +417,16 @@ function Invoke-WebRequest {
 
     if ($onWindows) {
         Write-Host 'a download that matches the pin without our signature never runs'
-        foreach ($case in @(@('0.2.1', ''), @('0.2.2', 'Someone Else'))) {
+        foreach ($case in @(@('0.2.1', '', $false), @('0.2.2', 'Someone Else', $false), @('0.2.3', 'Qualifire inc.', $true))) {
+            $ran = Join-Path $work "ran-$($case[0])"
             New-Stub $case[0] $case[1]
             Set-Pin $case[0] (Get-Sha (Join-Path $srv 'blob'))
-            Invoke-Install
-            Check "no binary (signer '$($case[1])')" $false (Get-Installed)
-            Contains 'log reports it' "$($case[0]): downloaded binary is not signed by Rogue" (Get-Log)
+            Invoke-Install @{ STUB_RAN = $ran }
+            Check "signer '$($case[1])': ran" $case[2] (Test-Path -LiteralPath $ran)
+            Check "signer '$($case[1])': installed" $case[2] (Get-Installed)
+            if (-not $case[2]) { Contains 'log reports it' "$($case[0]): downloaded binary is not signed by Rogue" (Get-Log) }
         }
+        Remove-Item -LiteralPath $bin -Force
         New-Stub '0.2.0'
     }
 

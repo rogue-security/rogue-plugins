@@ -325,7 +325,8 @@ Linux, `%USERPROFILE%\.rogue\bin\rogue-hook.exe` on Windows.
   install, the first hook event downloads it in the background from the Rogue
   API and checks it against the plugin's `rogue-hook.json` (version and sha256).
   On Windows it must also carry Rogue's Authenticode signature (signer
-  `Qualifire inc.`) before it runs.
+  `Qualifire inc.`) before it runs, except for the Gemini plugin, whose Node
+  installer checks the sha256 only.
   The hooks handle events themselves until it is in place, so no event waits.
 - **Updates.** After the first install, the binary updates itself from the Rogue
   API and checks each release's signature. `rogue-hook.json` is not used again.
