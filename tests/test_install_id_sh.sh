@@ -32,6 +32,7 @@ check claude_code         "no entrypoint at all falls back to the CLI surface"
 check claude_code         "cli entrypoint"                    CLAUDE_CODE_ENTRYPOINT=cli
 check claude_code_desktop "desktop entrypoint"                CLAUDE_CODE_ENTRYPOINT=claude-desktop
 check claude_cowork       "legacy cowork entrypoint"          CLAUDE_CODE_ENTRYPOINT=remote_cowork
+check claude_cowork       "Claude project thread entrypoint"  CLAUDE_CODE_ENTRYPOINT=remote_projects
 # The regression this fixed: Cowork spawns Claude Code with entrypoint
 # local-agent, so entrypoint matching alone filed it under claude_code.
 check claude_cowork       "CLAUDE_CODE_IS_COWORK wins over a local-agent entrypoint" \

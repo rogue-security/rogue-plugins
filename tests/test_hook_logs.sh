@@ -174,7 +174,7 @@ echo "== the surface token tracks the SURFACE, not the plugin"
 # Indexed, not named after the entrypoint: macOS is case-insensitive, so `cli` and
 # `CLI` would share one sandbox and the second case would read the first's line.
 _sfi=0
-for pair in 'cli:cli' 'desktop:desktop' 'cowork:cowork' 'vscode-extension:cli' 'CLI:cli'; do
+for pair in 'cli:cli' 'desktop:desktop' 'cowork:cowork' 'remote_projects:cowork' 'vscode-extension:cli' 'CLI:cli'; do
   ep=${pair%%:*}; want=${pair#*:}
   _sfi=$((_sfi + 1))
   home="$TMPROOT/sf-$_sfi"; mkdir -p "$home"
@@ -189,7 +189,7 @@ done
 # The heartbeat's roster label for the same entrypoint, from the same table. If
 # these two ever disagree, a log line and the roster row for one session name
 # different surfaces - worse than the line naming none.
-for pair in 'cli:Claude Code - CLI' 'desktop:Claude Code - Desktop' 'cowork:Claude Cowork'; do
+for pair in 'cli:Claude Code - CLI' 'desktop:Claude Code - Desktop' 'cowork:Claude Cowork' 'remote_projects:Claude Cowork'; do
   ep=${pair%%:*}; want=${pair#*:}
   got=$(CLAUDE_CODE_ENTRYPOINT="$ep" "$SH" -c '. "$1"; rogue_surface_label' _ "$REPO/plugins/rogue/scripts/surface.sh" 2>/dev/null)
   check "...and heartbeat reports \"$want\" for it" "$want" "$got"
@@ -199,7 +199,7 @@ done
 # the THIRD consumer of this one table. It must be a stable snake_case id, never a
 # display label: the id doubles as the backend's PLUGIN_REPOS key, so a label there
 # resolves no latest version and every row reads as up to date.
-for pair in 'cli:claude_code' 'desktop:claude_code_desktop' 'cowork:claude_cowork' ':claude_code'; do
+for pair in 'cli:claude_code' 'desktop:claude_code_desktop' 'cowork:claude_cowork' 'remote_projects:claude_cowork' ':claude_code'; do
   ep=${pair%%:*}; want=${pair#*:}
   got=$(CLAUDE_CODE_ENTRYPOINT="$ep" "$SH" -c '. "$1"; rogue_surface_agent_id' _ "$REPO/plugins/rogue/scripts/surface.sh" 2>/dev/null)
   check "...and the roster agent id for \"${ep:-(unset)}\" is $want" "$want" "$got"

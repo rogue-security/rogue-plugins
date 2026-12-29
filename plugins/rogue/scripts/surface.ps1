@@ -11,7 +11,7 @@
 #
 #   slug     | agent id            | label                 | when
 #   ---------|---------------------|-----------------------|-------------------
-#   cowork   | claude_cowork       | Claude Cowork         | IS_COWORK set, or entrypoint contains "cowork"
+#   cowork   | claude_cowork       | Claude Cowork         | IS_COWORK set, or entrypoint contains "cowork" or is "remote_projects"
 #   desktop  | claude_code_desktop | Claude Code - Desktop | entrypoint contains "desktop"
 #   cli      | claude_code         | Claude Code - CLI     | any other NON-EMPTY entrypoint
 #   (none)   | claude_code         | Claude Code - CLI     | entrypoint empty or unset
@@ -46,6 +46,7 @@ function Get-RogueSurfaceSlug {
     $entryPoint = ([string]$env:CLAUDE_CODE_ENTRYPOINT).ToLower()
     if (-not $entryPoint)             { return '' }
     if ($entryPoint -like '*cowork*') { return 'cowork' }
+    if ($entryPoint -eq 'remote_projects') { return 'cowork' }
     if ($entryPoint -like '*desktop*') { return 'desktop' }
     return 'cli'
 }
