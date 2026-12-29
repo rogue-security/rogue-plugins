@@ -21,7 +21,8 @@
 # carries on doing the job itself, so on a device no event ever waits for a download.
 # A Claude cloud container (CLAUDE_CODE_REMOTE=true) is new for each chat, so there Claude's hooks do
 # wait for the binary: 4 seconds in all, once per container, counted from the first hook. The plugin's
-# 20-second hook timeout less the 15-second request leaves 5. The installer ends the wait when it fails.
+# 20-second hook timeout less the 15-second request leaves 5. UserPromptSubmit has 25 seconds, because
+# rogue-hook can use 19 for a prompt with attached files. The installer ends the wait when it fails.
 #
 # A relative plugin root, a kill switch or a binary (or any directory above it) that another user
 # could replace all mean: stay on the script. The last never starts the installer.
