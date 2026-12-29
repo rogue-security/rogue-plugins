@@ -17,7 +17,7 @@
           {
             "type": "command",
             "command": "/usr/bin/env -u BASH_ENV -u ENV PATH=/usr/bin:/bin:/usr/sbin:/sbin CLAUDE_PLUGIN_ROOT='@ROGUE_BRIDGE_ROOT@' ROGUE_HOOK_SOURCE=managed /bin/sh \"@ROGUE_BRIDGE_ROOT@/scripts/hook.sh\" SessionStart ; exit 0",
-            "timeout": 20
+            "timeout": 30
           }
         ]
       }
@@ -29,7 +29,7 @@
           {
             "type": "command",
             "command": "/usr/bin/env -u BASH_ENV -u ENV PATH=/usr/bin:/bin:/usr/sbin:/sbin CLAUDE_PLUGIN_ROOT='@ROGUE_BRIDGE_ROOT@' ROGUE_HOOK_SOURCE=managed /bin/sh \"@ROGUE_BRIDGE_ROOT@/scripts/hook.sh\" UserPromptSubmit ; exit 0",
-            "timeout": 25
+            "timeout": 30
           }
         ]
       }

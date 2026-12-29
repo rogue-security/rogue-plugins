@@ -395,12 +395,19 @@ check "the binary answers the first" "$(native_prompt one)" "$(cat "$WORK/one")"
 check "and the second" "$(native_prompt two)" "$(cat "$WORK/two")"
 check "one download" "1" "$(lookups)"
 
+echo "a download of 6 seconds in a cloud container: the first message still waits for the binary"
+new_container
+echo 6 > "$SRV/delay"
+timed cloud_hook UserPromptSubmit '{"prompt":"first"}'
+check "the binary answers the first message" "$(native_prompt first)" "$ANSWER"
+check "the script sent nothing" "0" "$(posts first)"
+
 echo "a slow download in a cloud container: one bounded wait, then the script does the job"
 new_container
-echo 9 > "$SRV/delay"
+echo 14 > "$SRV/delay"
 timed cloud_hook UserPromptSubmit '{"prompt":"slow"}'
 check "the script answers" "{}" "$ANSWER"
-at_most "after the wait" 6
+at_most "after the wait" 11
 check "the event is sent once" "1" "$(posts slow)"
 timed cloud_hook PreToolUse '{"tool":"next"}'
 check "the script answers the next event" "{}" "$ANSWER"
@@ -433,7 +440,7 @@ new_container
 cp "$PLUGIN/scripts/native-bridge-install.sh" "$WORK/installer.orig"
 echo 'exit 0' > "$PLUGIN/scripts/native-bridge-install.sh"
 timed cloud_hook UserPromptSubmit '{"prompt":"first"}'
-at_most "the first event" 6
+at_most "the first event" 11
 timed cloud_hook PreToolUse '{"tool":"next"}'
 at_most "the next event does not wait" 1
 check "both are sent once" "2" "$(posts .)"

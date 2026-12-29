@@ -326,7 +326,7 @@ Linux, `%USERPROFILE%\.rogue\bin\rogue-hook.exe` on Windows.
   API and checks it against the plugin's `rogue-hook.json` (version and sha256).
   The hooks handle events themselves until it is in place, so no event waits.
 - **Claude cloud chats.** Each chat runs in a new container, so the Claude hooks
-  there wait for the first install, at most 4 seconds per container. The first
+  there wait for the first install, at most 10 seconds per container. The first
   message then goes to the binary. If the install fails or takes longer, the
   hooks handle the event themselves.
 - **Updates.** After the first install, the binary updates itself from the Rogue
