@@ -1,0 +1,14 @@
+##### old
+== the surface resolves under a Restricted execution policy
+FAIL: rogue heartbeat loads surface.ps1 as a file
+FAIL: codex heartbeat loads surface.ps1 as a file
+FAIL: claude lost its surface [2026-12-29T21:59:48Z provider=claude event=PreToolUse outcome=unconfigured]
+FAIL: codex lost its surface [2026-12-29T21:59:49Z provider=codex event=PreToolUse outcome=unconfigured]
+4 failure(s).
+##### new
+== the surface resolves under a Restricted execution policy
+  ok: rogue heartbeat loads surface.ps1 as a scriptblock
+  ok: codex heartbeat loads surface.ps1 as a scriptblock
+  ok: claude stamps surface=desktop
+  ok: codex stamps surface=codex_cli
+All hook-log contract tests passed (PowerShell).
