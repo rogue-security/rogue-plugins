@@ -73,8 +73,9 @@ function Invoke-RogueNativeHandoff {
             try {
                 $boot = "& ([scriptblock]::Create((Get-Content -Raw -LiteralPath '$($installer.Replace("'", "''"))'))) '$($Root.Replace("'", "''"))'"
                 $shell = if ($PSVersionTable.PSVersion.Major -ge 6) { 'pwsh' } else { 'powershell' }
-                $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($boot))
-                $p = @{ FilePath = $shell; ArgumentList = @('-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded) }
+                # Not -EncodedCommand: antivirus reads a hidden, encoded PowerShell that downloads a program
+                # as malware. Start-Process quotes nothing, so the command brings its own quotes.
+                $p = @{ FilePath = $shell; ArgumentList = '-NoProfile -NonInteractive -Command "' + $boot.Replace('"', '\"') + '"' }
                 if ($IsWindows -or $PSVersionTable.PSVersion.Major -lt 6) { $p.WindowStyle = 'Hidden' }
                 Start-Process @p | Out-Null
             } catch {}

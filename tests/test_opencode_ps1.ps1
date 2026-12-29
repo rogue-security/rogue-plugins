@@ -3,6 +3,7 @@
 # installer detects OpenCode. With administrator rights it also checks the managed copy merged into opencode.jsonc.
 $ErrorActionPreference = 'Stop'
 $Repo = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'fake-exe-guard.ps1')
 $script:fails = 0
 $PsExe = (Get-Process -Id $PID).Path
 $OnWindows = $PSVersionTable.PSVersion.Major -eq 5 -or $IsWindows

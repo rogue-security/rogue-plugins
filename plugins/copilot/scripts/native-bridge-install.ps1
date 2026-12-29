@@ -172,6 +172,7 @@ try {
     try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 -Uri $resp.url -OutFile $tmp } catch { Give-Up 'download failed' }
     $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $tmp).Hash.ToLowerInvariant()
     if ($got -ne $want) { Give-Up "sha256 mismatch: got $got, pinned $want" }
+    if ($onWindows -and -not (Test-RogueSigned $tmp)) { Give-Up 'downloaded binary is not signed by Rogue' }
     if (-not $onWindows) { & chmod 755 $tmp }
     # Catches a binary this machine cannot run before a hook would hand events to it. Bounded like
     # native-bridge-install.mjs: one that stalls is killed rather than holding the lock.

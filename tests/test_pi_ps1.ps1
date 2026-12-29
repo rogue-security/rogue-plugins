@@ -10,6 +10,7 @@ function Check { param([string]$Name, [scriptblock]$Test)
     if ($ok) { Write-Host "ok   $Name" } else { Write-Host "FAIL $Name"; $script:fails++ }
 }
 if ($env:OS -ne 'Windows_NT') { Write-Host 'skip: Windows only'; exit 0 }
+. (Join-Path $PSScriptRoot 'fake-exe-guard.ps1')
 
 $H = Join-Path ([IO.Path]::GetTempPath()) ("pi-ps1 ' home-" + [IO.Path]::GetRandomFileName())
 New-Item -ItemType Directory -Path $H | Out-Null
