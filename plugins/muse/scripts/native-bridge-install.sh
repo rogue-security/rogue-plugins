@@ -50,7 +50,12 @@ say() {
   printf '%s rogue-hook %s: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$VERSION" "$1" >> "$LOG" 2>/dev/null
   [ -z "${ROGUE_NATIVE_BRIDGE_OUTCOME:-}" ] || printf '%s\n' "$1" > "$ROGUE_NATIVE_BRIDGE_OUTCOME" 2>/dev/null
 }
-give_up() { say "$1; the script bridge handles events"; exit 0; }
+# An empty file ends the wait of a Claude cloud container's hooks (native-bridge.sh).
+give_up() {
+  say "$1; the script bridge handles events"
+  [ ! -e "$HOME/.rogue/.native-bridge-wait" ] || : > "$HOME/.rogue/.native-bridge-wait"
+  exit 0
+}
 
 # One install or update at a time: the binary's own OS file lock, so this never races a
 # self-update. Taken without waiting (whoever holds it is already doing the work), and released by
@@ -75,8 +80,7 @@ fi
 # Same rule as the hand-off, before and after creating the install directory: another user must not
 # be able to replace any directory above it.
 command -v rogue_nearest_dir_is_protected >/dev/null 2>&1 || exit 0
-unsafe() { say "$DIR is not protected from other users; the script bridge handles events"; exit 0; }
-rogue_nearest_dir_is_protected "$DEST" || unsafe
+rogue_nearest_dir_is_protected "$DEST" || give_up "$DIR is not protected from other users"
 
 STAMP="$HOME/.rogue/.native-bridge-attempt"
 rogue_native_attempt_is_recent && exit 0
@@ -135,7 +139,7 @@ chmod 755 "$TMP" 2>/dev/null
 "$TMP" --version >"$TMP.version" 2>/dev/null &
 PROBE=$!
 WAITED=0
-while kill -0 "$PROBE" 2>/dev/null && [ "$WAITED" -lt 10 ]; do sleep 1; WAITED=$((WAITED + 1)); done
+while kill -0 "$PROBE" 2>/dev/null && [ "$WAITED" -lt 100 ]; do sleep 0.1 2>/dev/null || sleep 1; WAITED=$((WAITED + 1)); done
 kill -9 "$PROBE" 2>/dev/null
 wait "$PROBE" 2>/dev/null
 REPORTED="$(cat "$TMP.version" 2>/dev/null)"
