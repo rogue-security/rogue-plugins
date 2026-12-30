@@ -10,7 +10,7 @@
   "plugins": [
     {
       "name": "rogue",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "description": "Rogue Security AIDR — real-time AI agent detection and response for GitHub Copilot CLI",
       "author": {
         "name": "Rogue Security",
