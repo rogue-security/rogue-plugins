@@ -164,7 +164,7 @@ $agent = ''
 try {
     $surfaceLib = Join-Path $pluginRoot 'scripts\surface.ps1'
     if (Test-Path -LiteralPath $surfaceLib) {
-        . $surfaceLib
+        . ([scriptblock]::Create((Get-Content -Raw -LiteralPath $surfaceLib)))
         $agent = [string](Get-CodexSurfaceSlug $creds)
     }
 } catch { $agent = '' }

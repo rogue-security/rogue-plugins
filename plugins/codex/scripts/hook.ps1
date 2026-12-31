@@ -224,7 +224,7 @@ if ($env:PLUGIN_ROOT) {
 try {
     $surfaceLib = Join-Path $pluginRoot 'scripts\surface.ps1'
     if (Test-Path -LiteralPath $surfaceLib) {
-        . $surfaceLib
+        . ([scriptblock]::Create((Get-Content -Raw -LiteralPath $surfaceLib)))
         $script:surface = [string](Get-CodexSurfaceSlug $creds)
     }
 } catch { $script:surface = '' }

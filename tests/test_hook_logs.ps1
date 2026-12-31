@@ -273,6 +273,44 @@ Check "entrypoint=local-agent WITHOUT the marker is claude_code" 'claude_code' (
 Remove-Item Env:CLAUDE_CODE_ENTRYPOINT -ErrorAction SilentlyContinue
 
 Write-Host ""
+Write-Host "== the surface resolves under a Restricted execution policy"
+foreach ($name in 'rogue', 'codex') {
+    $heartbeat = Get-Content -Raw -LiteralPath (Join-Path $repo "plugins/$name/scripts/heartbeat.ps1")
+    if ($heartbeat -match '(?m)^\s*\. \$surfaceLib') { Fail "$name heartbeat loads surface.ps1 as a file" }
+    else { Pass "$name heartbeat loads surface.ps1 as a scriptblock" }
+}
+if ($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows) {
+    Write-Host '  SKIP: hook.ps1 stands down on non-Windows'
+} else {
+    foreach ($row in @(
+        @{ slug = 'claude'; root = 'plugins/rogue'; rootVar = 'CLAUDE_PLUGIN_ROOT'; surface = 'desktop' },
+        @{ slug = 'codex';  root = 'plugins/codex'; rootVar = 'PLUGIN_ROOT';        surface = 'codex_cli' }
+    )) {
+        $h = New-CaseHome "policy-$($row.slug)"; $homes += $h
+        $childEnv = @{
+            USERPROFILE = $h; HOME = $h; ProgramData = $h; ROGUE_API_KEY = ''; ROGUE_NATIVE_BRIDGE = '0'
+            ROGUE_LOG_FILE = ''; ROGUE_LOG_DIR = ''; CLAUDE_CODE_ENTRYPOINT = 'claude-desktop'
+            $row.rootVar = Join-Path $repo $row.root
+        }
+        $saved = @{}
+        foreach ($k in $childEnv.Keys) {
+            $saved[$k] = [Environment]::GetEnvironmentVariable($k)
+            [Environment]::SetEnvironmentVariable($k, $childEnv[$k])
+        }
+        try {
+            $launch = "& ([scriptblock]::Create((Get-Content -Raw -LiteralPath (Join-Path (Get-Item Env:$($row.rootVar)).Value 'scripts/hook.ps1')))) PreToolUse"
+            '{}' | & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -ExecutionPolicy Restricted -Command $launch 2>$null | Out-Null
+        } finally {
+            foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+        }
+        $log = Join-Path $h ".rogue/logs/$($row.slug).log"
+        $line = if (Test-Path -LiteralPath $log) { @([System.IO.File]::ReadAllLines($log))[-1] } else { 'no log file' }
+        if ($line -match " surface=$($row.surface) ") { Pass "$($row.slug) stamps surface=$($row.surface)" }
+        else { Fail "$($row.slug) lost its surface [$line]" }
+    }
+}
+
+Write-Host ""
 Write-Host "== rotation at the cap, including over an EXISTING .1"
 foreach ($c in $cases) {
     $h = New-CaseHome "rot-$($c.slug)"; $homes += $h
