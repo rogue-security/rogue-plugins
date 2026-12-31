@@ -39,7 +39,7 @@ and nothing else — never a path, a user name, a host name, or a window title.
 | --- | --- | --- |
 | `claude` | `cli` | `CLAUDE_CODE_ENTRYPOINT` is set and matches nothing below |
 | `claude` | `desktop` | `CLAUDE_CODE_ENTRYPOINT` contains `desktop` |
-| `claude` | `cowork` | `CLAUDE_CODE_ENTRYPOINT` contains `cowork` |
+| `claude` | `cowork` | `CLAUDE_CODE_ENTRYPOINT` contains `cowork` or is `remote_projects` |
 | `codex` | `codex_cli` | `ROGUE_CODEX_SURFACE` unset, `codex_cli`, or unrecognised |
 | `codex` | `codex_app` | `ROGUE_CODEX_SURFACE=codex_app` (the installer pins it) |
 | `antigravity` | `antigravity` | the event's `transcriptPath` is under `…/antigravity/…` |

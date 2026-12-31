@@ -12,7 +12,7 @@
 #
 #   slug     | agent id            | label                 | when
 #   ---------|---------------------|-----------------------|-------------------
-#   cowork   | claude_cowork       | Claude Cowork         | IS_COWORK set, or entrypoint contains "cowork"
+#   cowork   | claude_cowork       | Claude Cowork         | IS_COWORK set, or entrypoint contains "cowork" or is "remote_projects"
 #   desktop  | claude_code_desktop | Claude Code - Desktop | entrypoint contains "desktop"
 #   cli      | claude_code         | Claude Code - CLI     | any other NON-EMPTY entrypoint
 #   (none)   | claude_code         | Claude Code - CLI     | entrypoint empty or unset
@@ -55,7 +55,7 @@ rogue_surface_slug() {
   fi
   case "$(printf '%s' "${CLAUDE_CODE_ENTRYPOINT:-}" | tr '[:upper:]' '[:lower:]')" in
     '')        ;;
-    *cowork*)  printf 'cowork' ;;
+    *cowork*|remote_projects) printf 'cowork' ;;
     *desktop*) printf 'desktop' ;;
     *)         printf 'cli' ;;
   esac

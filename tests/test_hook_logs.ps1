@@ -248,6 +248,7 @@ foreach ($row in @(
     @{ ep = 'cli';               slug = 'cli';     label = 'Claude Code - CLI' ; agent = 'claude_code' },
     @{ ep = 'desktop';           slug = 'desktop'; label = 'Claude Code - Desktop' ; agent = 'claude_code_desktop' },
     @{ ep = 'cowork';            slug = 'cowork';  label = 'Claude Cowork' ; agent = 'claude_cowork' },
+    @{ ep = 'remote_projects';   slug = 'cowork';  label = 'Claude Cowork' ; agent = 'claude_cowork' },
     @{ ep = 'CLI';               slug = 'cli';     label = 'Claude Code - CLI' ; agent = 'claude_code' },
     @{ ep = 'vscode-extension';  slug = 'cli';     label = 'Claude Code - CLI' ; agent = 'claude_code' },
     @{ ep = '';                  slug = '';        label = 'Claude Code - CLI' ; agent = 'claude_code' }

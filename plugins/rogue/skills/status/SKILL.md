@@ -415,6 +415,7 @@ $base = if ($creds['ROGUE_BASE_URL']) { $creds['ROGUE_BASE_URL'].TrimEnd('/') } 
 $ep = ([string]$env:CLAUDE_CODE_ENTRYPOINT).ToLower()
 if ($env:CLAUDE_CODE_IS_COWORK)     { $agent = 'claude_cowork' }
 elseif ($ep -like '*cowork*')       { $agent = 'claude_cowork' }
+elseif ($ep -eq 'remote_projects')  { $agent = 'claude_cowork' }
 elseif ($ep -like '*desktop*')      { $agent = 'claude_code_desktop' }
 else                                { $agent = 'claude_code' }
 $pj = Get-ChildItem "$env:USERPROFILE\.claude\plugins" -Recurse -Filter plugin.json -File -ErrorAction SilentlyContinue |
