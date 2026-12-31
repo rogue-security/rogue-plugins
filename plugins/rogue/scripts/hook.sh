@@ -32,6 +32,15 @@ fi
 
 [ -z "${CLAUDE_CODE_ENTRYPOINT:-}" ] && echo '{}' && exit 0
 
+if [ "$EVENT" = BlockNotice ]; then
+  [ "$CLAUDE_CODE_ENTRYPOINT" = remote_projects ] || exit 0
+  [ -r "${CLAUDE_PLUGIN_ROOT:-}/scripts/native-bridge.sh" ] || exit 0
+  notice="$(. "${CLAUDE_PLUGIN_ROOT}/scripts/native-bridge.sh"; rogue_native_handoff "${CLAUDE_PLUGIN_ROOT}" claude block-notice)"
+  case "$notice" in ''|'{}') exit 0 ;; esac
+  printf '%s\n' "$notice" >&2
+  exit 2
+fi
+
 # The native bridge (~/.rogue/bin/rogue-hook) does this script's whole job once it is installed;
 # until then this starts its download and carries on. See scripts/native-bridge.sh.
 if [ -n "$EVENT" ] && [ -r "${CLAUDE_PLUGIN_ROOT:-}/scripts/native-bridge.sh" ]; then

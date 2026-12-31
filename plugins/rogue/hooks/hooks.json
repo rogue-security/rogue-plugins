@@ -72,6 +72,17 @@
             "timeout": 20
           }
         ]
+      },
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/hook.sh\" BlockNotice ; exit $LASTEXITCODE",
+            "timeout": 40,
+            "asyncRewake": true
+          }
+        ]
       }
     ],
     "PreToolUse": [

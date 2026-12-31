@@ -130,6 +130,24 @@ pin 0.1.0 "$(sha "$SRV/blob")"
 check "heartbeat hands off" "{\"native\":\"heartbeat claude root=$PLUGIN\",\"stdin\":}" \
   "$(env CLAUDE_CODE_ENTRYPOINT=cli CLAUDE_PLUGIN_ROOT="$PLUGIN" "$SH" "$PLUGIN/scripts/heartbeat.sh" SessionStart </dev/null)"
 
+echo "a blocked prompt in a Claude Project: BlockNotice wakes Claude with the binary's notice"
+cp "$BIN" "$WORK/plain-bin"
+notice() { # <binary output> [extra env...]
+  local output="$1"; shift
+  printf '#!/bin/sh\n[ "$1 $(cat)" = "block-notice {}" ] && printf "%%s" "%s"\n' "$output" > "$BIN"
+  local command status=0
+  command="$(jq -r '.hooks.UserPromptSubmit[].hooks[] | select(.asyncRewake) | .command' "$PLUGIN/hooks/hooks.json")"
+  printf '{}' | env CLAUDE_CODE_ENTRYPOINT=remote_projects CLAUDE_PLUGIN_ROOT="$PLUGIN" "$@" \
+    "$SH" -c "$command" > "$WORK/notice-out" 2> "$WORK/notice-err" || status=$?
+  echo "rc=$status out=[$(cat "$WORK/notice-out")] err=[$(cat "$WORK/notice-err")]"
+}
+check "a notice goes to stderr with status 2" 'rc=2 out=[] err=[Blocked: card number]' "$(notice 'Blocked: card number')"
+check "no notice: no wake-up" 'rc=0 out=[] err=[]' "$(notice '')"
+check "a binary without the command: no wake-up" 'rc=0 out=[] err=[]' "$(notice '{}')"
+check "outside a Project: no wake-up" 'rc=0 out=[] err=[]' "$(notice 'Blocked: card number' CLAUDE_CODE_ENTRYPOINT=remote)"
+check "kill switch: no wake-up" 'rc=0 out=[] err=[]' "$(notice 'Blocked: card number' ROGUE_NATIVE_BRIDGE=0)"
+cat "$WORK/plain-bin" > "$BIN"
+
 echo "a binary another user could replace never runs"
 chmod o+w "$BIN"
 check "other-writable binary keeps the script" '{}' "$(hook PreToolUse '{}' ROGUE_API_KEY='' ROGUE_NATIVE_BRIDGE_RETRY=0)"
