@@ -24,6 +24,8 @@ EXPECTED_EVENTS = {
     "SubagentStart", "SubagentStop", "ConfigChange",
 }
 
+BLOCK_NOTICE = 'sh "${CLAUDE_PLUGIN_ROOT}/scripts/hook.sh" BlockNotice ; exit $LASTEXITCODE'
+
 failures = []
 
 def fail(msg, cmd=None):
@@ -44,6 +46,13 @@ for event, groups in hooks.items():
     for h in entries:
         cmd = h["command"]
         where = f"[{event}]"
+
+        if cmd == BLOCK_NOTICE:
+            if event != "UserPromptSubmit" or h.get("timeout") != 40 or h.get("asyncRewake") is not True:
+                fail(f"{where} BlockNotice must be a UserPromptSubmit hook with asyncRewake and timeout 40", cmd)
+            continue
+        if "asyncRewake" in h:
+            fail(f"{where} only BlockNotice may wake Claude", cmd)
 
         if h.get("type") != "command":
             fail(f"{where} non-command hook type: {h.get('type')}")
