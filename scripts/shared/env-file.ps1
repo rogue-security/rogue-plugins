@@ -42,6 +42,15 @@ function Test-RogueProtectedPath {
     } catch { return $false }
 }
 
+# Whether a rogue-hook.exe carries our valid Authenticode signature. Asked before a download first runs.
+function Test-RogueSigned {
+    param([string]$Path)
+    try {
+        $sig = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop
+        return ($sig.Status -eq 'Valid' -and $sig.SignerCertificate.GetNameInfo('SimpleName', $false) -ceq 'Qualifire inc.')
+    } catch { return $false }
+}
+
 # Test-RogueProtectedPath for every existing directory above the native bridge, so no other user can
 # swap a component. $Path is its version directory, $Root the install root it lies in.
 #   Off Windows: every existing directory from $Path (or its nearest existing parent) up to /, both

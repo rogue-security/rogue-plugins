@@ -110,6 +110,7 @@ function Install-Bridge {
         Invoke-WebRequest -Uri $answer.url -OutFile $tmp -UseBasicParsing -TimeoutSec 120
         $got = Get-Sha256 $tmp
         if ($got -ne $want) { throw "rogue-hook sha256 mismatch: got $got, pinned $want." }
+        if (-not (Test-RogueSigned $tmp)) { throw 'The downloaded rogue-hook is not signed by Rogue.' }
         if ("$(& $tmp --version 2>$null)" -ne "rogue-hook $($pin.version)") { throw 'The downloaded rogue-hook does not run on this machine.' }
         # A running bridge can be renamed away but not overwritten; other agents keep it if the swap fails.
         $old = Join-Path $updates "rogue-hook.old.$PID.exe"

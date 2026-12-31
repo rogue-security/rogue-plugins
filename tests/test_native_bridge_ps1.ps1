@@ -5,9 +5,14 @@
 # passed through. A stub stands in for the binary (a C# console app on Windows, a shell script
 # elsewhere), so this runs under pwsh on any OS and under Windows PowerShell 5.1.
 #
+# On Windows the installer runs only a binary with our Authenticode signature, so the stub is signed
+# with throwaway certificates that this run trusts machine-wide and removes: it needs administrator
+# rights there.
+#
 #   pwsh -NoProfile -File tests/test_native_bridge_ps1.ps1
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'fake-exe-guard.ps1')
 $repo = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
 $script:fails = 0
 function Check {
@@ -25,7 +30,8 @@ $onWindows = -not ($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows)
 $shell = if ($PSVersionTable.PSVersion.Major -ge 6) { 'pwsh' } else { 'powershell' }
 $exe = if ($onWindows) { 'rogue-hook.exe' } else { 'rogue-hook' }
 $work = Join-Path ([System.IO.Path]::GetTempPath()) ('rogue-native-' + [guid]::NewGuid().ToString('N'))
-$plugin = Join-Path $work 'plugin'
+# A space and an apostrophe, which the detached installer's command line must carry.
+$plugin = Join-Path $work "it's a plugin"
 $srv = Join-Path $work 'srv'
 $sbHome = Join-Path $work 'home'
 $binDir = Join-Path (Join-Path $sbHome '.rogue') 'bin'
@@ -48,12 +54,30 @@ $port = [IO.File]::ReadAllText($portFile).Trim()
 [IO.File]::WriteAllText((Join-Path $sbHome '.rogue-env'), "export ROGUE_API_KEY=test-key`nexport ROGUE_BASE_URL=http://127.0.0.1:$port`n")
 if (-not $onWindows) { & chmod 600 (Join-Path $sbHome '.rogue-env') }
 
+$script:certs = @{}
+function Get-TestCertificate {
+    param([string]$Name)
+    if (-not $script:certs[$Name]) {
+        $script:certs[$Name] = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=$Name, O=$Name" -CertStoreLocation Cert:\LocalMachine\My
+        Set-TestTrust $script:certs[$Name] 'Add'
+    }
+    $script:certs[$Name]
+}
+function Set-TestTrust {
+    param($Certificate, [ValidateSet('Add', 'Remove')][string]$Change)
+    $store = New-Object System.Security.Cryptography.X509Certificates.X509Store 'Root', 'LocalMachine'
+    $store.Open('ReadWrite')
+    try { $store.$Change($Certificate) } finally { $store.Close() }
+}
+
 # The stub answers --version (never, with STUB_HANG), echoes its arguments, ROGUE_PLUGIN_ROOT and
 # stdin, writes "err" to stderr and exits 2 when the first argument is "kiro" (the one family that
 # denies by exit code). With STUB_SLEEP=<s> it first writes half an answer and sleeps; with
-# STUB_EXIT=<n> it exits n after answering, as a crash would.
+# STUB_EXIT=<n> it exits n after answering, as a crash would. On Windows STUB_RAN=<file> makes
+# --version write that file.
+# On Windows $Signer names the certificate it is signed with; '' leaves it unsigned.
 function New-Stub {
-    param([string]$Version)
+    param([string]$Version, [string]$Signer = 'Qualifire inc.')
     $blob = Join-Path $srv 'blob'
     if ($onWindows) {
         $src = @"
@@ -61,6 +85,8 @@ using System; using System.IO; using System.Text;
 public static class Stub {
     public static int Main(string[] a) {
         if (a.Length > 0 && a[0] == "--version") {
+            var ran = Environment.GetEnvironmentVariable("STUB_RAN");
+            if (!string.IsNullOrEmpty(ran)) File.WriteAllText(ran, "");
             if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("STUB_HANG"))) System.Threading.Thread.Sleep(30000);
             Console.Out.Write("rogue-hook $Version\n"); return 0;
         }
@@ -88,6 +114,10 @@ public static class Stub {
             [IO.File]::WriteAllText($cs, $src)
             & powershell.exe -NoProfile -NonInteractive -Command "Add-Type -TypeDefinition ([IO.File]::ReadAllText('$cs')) -OutputAssembly '$out' -OutputType ConsoleApplication"
             if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $out)) { throw "could not compile the stub with Windows PowerShell" }
+        }
+        if ($Signer) {
+            $signed = Set-AuthenticodeSignature -LiteralPath $out -Certificate (Get-TestCertificate $Signer)
+            if ($signed.Status -ne 'Valid') { throw "could not sign the stub: $($signed.StatusMessage)" }
         }
         Copy-Item -LiteralPath $out -Destination $blob -Force
     } else {
@@ -385,6 +415,21 @@ function Invoke-WebRequest {
     Check 'no binary' $false (Get-Installed)
     Contains 'log reports mismatch' 'sha256 mismatch' (Get-Log)
 
+    if ($onWindows) {
+        Write-Host 'a download that matches the pin without our signature never runs'
+        foreach ($case in @(@('0.2.1', '', $false), @('0.2.2', 'Someone Else', $false), @('0.2.3', 'Qualifire inc.', $true))) {
+            $ran = Join-Path $work "ran-$($case[0])"
+            New-Stub $case[0] $case[1]
+            Set-Pin $case[0] (Get-Sha (Join-Path $srv 'blob'))
+            Invoke-Install @{ STUB_RAN = $ran }
+            Check "signer '$($case[1])': ran" $case[2] (Test-Path -LiteralPath $ran)
+            Check "signer '$($case[1])': installed" $case[2] (Get-Installed)
+            if (-not $case[2]) { Contains 'log reports it' "$($case[0]): downloaded binary is not signed by Rogue" (Get-Log) }
+        }
+        Remove-Item -LiteralPath $bin -Force
+        New-Stub '0.2.0'
+    }
+
     Write-Host 'a binary that reports another version is not installed'
     Set-Pin '0.3.0' (Get-Sha (Join-Path $srv 'blob'))
     Invoke-Install
@@ -458,6 +503,10 @@ function Invoke-WebRequest {
     Contains "so does an installer that fails to start" 'retry=[caller] outcome=[]' (Invoke-CallerEnv $mjsOnly "function node { throw 'cannot start' }")
 } finally {
     if ($server) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
+    foreach ($cert in $script:certs.Values) {
+        Set-TestTrust $cert 'Remove'
+        Remove-Item -LiteralPath $cert.PSPath -ErrorAction SilentlyContinue
+    }
     Remove-Item -Recurse -Force -LiteralPath $work -ErrorAction SilentlyContinue
 }
 if ($script:fails -gt 0) { Write-Host "FAIL: $($script:fails) check(s)"; exit 1 }
