@@ -60,7 +60,7 @@ enforced — they just become invisible in JetBrains again.
 ## Install
 
 ```
-copilot plugin marketplace add qualifire-dev/rogue-plugins
+copilot plugin marketplace add rogue-security/rogue-plugins
 copilot plugin install rogue@rogue-copilot
 ```
 
