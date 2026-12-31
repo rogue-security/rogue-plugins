@@ -18,7 +18,7 @@ BIN="$BIN_DIR/rogue-hook"
 mkdir -p "$HOME" "$SRV"
 cp -R "$REPO/plugins/rogue" "$PLUGIN"
 rm -f "$PLUGIN/rogue-hook.json"
-unset ROGUE_NATIVE_BRIDGE_DIR ROGUE_NATIVE_BRIDGE ROGUE_NATIVE_BRIDGE_CLAUDE
+unset ROGUE_NATIVE_BRIDGE_DIR ROGUE_NATIVE_BRIDGE ROGUE_NATIVE_BRIDGE_CLAUDE CLAUDE_CODE_REMOTE
 
 cleanup() {
   [ -n "${MOCK_PID:-}" ] && { kill "$MOCK_PID"; wait "$MOCK_PID"; } 2>/dev/null || true
@@ -343,6 +343,119 @@ install PATH="$WORK/sysext:$PATH"
 check "no signature from the route: nothing installed" "absent" "$(installed)"
 contains "log reports it" "cannot install $BIN" "$(tail -n 1 "$HOME/.rogue/hook-binary.log")"
 check "no temp file left" "" "$(staged)"
+
+new_container() {
+  rm -rf "$HOME/.rogue"
+  rm -f "$SRV/delay" "$SRV/not-served"
+  : > "$SRV/requests"; : > "$SRV/posts"
+  stub 0.1.0
+  pin 0.1.0 "$(sha "$SRV/blob")"
+}
+cloud_hook() { hook "$1" "$2" CLAUDE_CODE_REMOTE=true; }
+timed() { # <command...> - sets ANSWER and TOOK (whole seconds)
+  local started; started="$(date +%s)"
+  ANSWER="$("$@")"
+  TOOK=$(($(date +%s) - started))
+}
+at_most() { # <label> <seconds>
+  check "$1 (at most $2s)" yes "$([ "$TOOK" -le "$2" ] && echo yes || echo "${TOOK}s")"
+}
+lookups() { grep -c '^/api/v1/hooks/download' "$SRV/requests" || true; }
+posts() { grep -c "$1" "$SRV/posts" || true; }
+wait_until_installed() {
+  for _ in $(seq 1 150); do [ "$(installed)" = present ] && return 0; sleep 0.1; done
+}
+native_prompt() { printf '{"native":"claude UserPromptSubmit root=%s","stdin":{"prompt":"%s"}}' "$PLUGIN" "$1"; }
+
+echo "a new Claude cloud container: the first message waits for the binary, which gets it"
+new_container
+timed cloud_hook UserPromptSubmit '{"prompt":"first"}'
+check "the binary answers the first message" "$(native_prompt first)" "$ANSWER"
+at_most "within the wait" 5
+check "the script sent nothing" "0" "$(posts first)"
+
+echo "a new cloud container, two hooks at once: the second waits for the first one's download"
+new_container
+echo 1.5 > "$SRV/delay"
+cloud_hook UserPromptSubmit '{"prompt":"one"}' > "$WORK/one" & ONE=$!
+for _ in $(seq 1 50); do grep -q '^/blob' "$SRV/requests" && break; sleep 0.1; done
+cloud_hook UserPromptSubmit '{"prompt":"two"}' > "$WORK/two"
+wait "$ONE"
+check "the binary answers the first" "$(native_prompt one)" "$(cat "$WORK/one")"
+check "and the second" "$(native_prompt two)" "$(cat "$WORK/two")"
+check "one download" "1" "$(lookups)"
+check "the script sent nothing" "" "$(cat "$SRV/posts")"
+
+echo "a new cloud container, two hooks in the same instant"
+new_container
+cloud_hook UserPromptSubmit '{"prompt":"one"}' > "$WORK/one" & ONE=$!
+cloud_hook UserPromptSubmit '{"prompt":"two"}' > "$WORK/two" & TWO=$!
+wait "$ONE" "$TWO"
+check "the binary answers the first" "$(native_prompt one)" "$(cat "$WORK/one")"
+check "and the second" "$(native_prompt two)" "$(cat "$WORK/two")"
+check "one download" "1" "$(lookups)"
+
+echo "a download of 6 seconds in a cloud container: the first message still waits for the binary"
+new_container
+echo 6 > "$SRV/delay"
+timed cloud_hook UserPromptSubmit '{"prompt":"first"}'
+check "the binary answers the first message" "$(native_prompt first)" "$ANSWER"
+check "the script sent nothing" "0" "$(posts first)"
+
+echo "a slow download in a cloud container: one bounded wait, then the script does the job"
+new_container
+echo 14 > "$SRV/delay"
+timed cloud_hook UserPromptSubmit '{"prompt":"slow"}'
+check "the script answers" "{}" "$ANSWER"
+at_most "after the wait" 11
+check "the event is sent once" "1" "$(posts slow)"
+timed cloud_hook PreToolUse '{"tool":"next"}'
+check "the script answers the next event" "{}" "$ANSWER"
+at_most "with no new wait" 2
+check "sent once" "1" "$(posts next)"
+check "one download" "1" "$(lookups)"
+wait_until_installed
+check "the binary takes over when it arrives" "$(native_prompt later)" "$(cloud_hook UserPromptSubmit '{"prompt":"later"}')"
+
+echo "a refused or failed download in a cloud container ends the wait at once"
+for failure in refused mismatch; do
+  new_container
+  case "$failure" in
+    refused) touch "$SRV/not-served" ;;
+    mismatch) pin 0.1.0 "$(printf '%064d' 0)" ;;
+  esac
+  timed cloud_hook UserPromptSubmit '{"prompt":"first"}'
+  check "$failure: the script answers" "{}" "$ANSWER"
+  at_most "$failure: before the wait ends" 2
+  check "$failure: the event is sent once" "1" "$(posts first)"
+  timed cloud_hook PreToolUse '{"tool":"next"}'
+  at_most "$failure: the next event does not wait" 1
+  check "$failure: it is sent once" "1" "$(posts next)"
+  check "$failure: one download attempt" "1" "$(lookups)"
+done
+rm -f "$SRV/not-served"
+
+echo "an installer that dies without a word costs a cloud container one wait, not one per event"
+new_container
+cp "$PLUGIN/scripts/native-bridge-install.sh" "$WORK/installer.orig"
+echo 'exit 0' > "$PLUGIN/scripts/native-bridge-install.sh"
+timed cloud_hook UserPromptSubmit '{"prompt":"first"}'
+at_most "the first event" 11
+timed cloud_hook PreToolUse '{"tool":"next"}'
+at_most "the next event does not wait" 1
+check "both are sent once" "2" "$(posts .)"
+cp "$WORK/installer.orig" "$PLUGIN/scripts/native-bridge-install.sh"
+
+echo "outside a cloud container no event waits"
+new_container
+echo 3 > "$SRV/delay"
+timed hook UserPromptSubmit '{"prompt":"device"}'
+check "the script answers" "{}" "$ANSWER"
+at_most "at once" 1
+check "the event is sent once" "1" "$(posts device)"
+wait_until_installed
+check "the binary takes over when it arrives" "$(native_prompt later)" "$(hook UserPromptSubmit '{"prompt":"later"}')"
+rm -f "$BIN" "$SRV/delay"
 
 echo "every plugin pins one rogue-hook, and one that sends Claude's Remote Control header"
 PINNED="$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$REPO"/plugins/*/rogue-hook.json | sort -u)"

@@ -47,12 +47,12 @@
           {
             "type": "command",
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/hook.sh\" SessionStart ; exit 0",
-            "timeout": 20
+            "timeout": 30
           },
           {
             "type": "command",
             "command": "powershell -NoProfile -NonInteractive -Command \"& ([scriptblock]::Create((Get-Content -Raw -LiteralPath (Join-Path (Get-Item Env:CLAUDE_PLUGIN_ROOT).Value 'scripts/hook.ps1')))) SessionStart\" ; exit 0",
-            "timeout": 20
+            "timeout": 30
           }
         ]
       }
@@ -64,12 +64,12 @@
           {
             "type": "command",
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/hook.sh\" UserPromptSubmit ; exit 0",
-            "timeout": 20
+            "timeout": 30
           },
           {
             "type": "command",
             "command": "powershell -NoProfile -NonInteractive -Command \"& ([scriptblock]::Create((Get-Content -Raw -LiteralPath (Join-Path (Get-Item Env:CLAUDE_PLUGIN_ROOT).Value 'scripts/hook.ps1')))) UserPromptSubmit\" ; exit 0",
-            "timeout": 20
+            "timeout": 30
           }
         ]
       }

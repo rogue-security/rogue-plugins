@@ -18,7 +18,11 @@
 # event is sent twice.
 # When it is not installed, and the plugin ships <plugin>/rogue-hook.json (the version
 # and sha256 of the first download), the script starts native-bridge-install.sh detached and
-# carries on doing the job itself, so no event ever waits for a download.
+# carries on doing the job itself, so on a device no event ever waits for a download.
+# A Claude cloud container (CLAUDE_CODE_REMOTE=true) is new for each chat, so there Claude's hooks do
+# wait for the binary: 10 seconds in all, once per container, counted from the first hook. SessionStart
+# and UserPromptSubmit, which come first, have a 30-second hook timeout: rogue-hook can use 19 seconds
+# for a prompt with attached files. The installer ends the wait when it fails.
 #
 # A relative plugin root, a kill switch or a binary (or any directory above it) that another user
 # could replace all mean: stay on the script. The last never starts the installer.
@@ -58,6 +62,31 @@ rogue_native_attempt_is_recent() {
   [ "${#_rn_last}" -le 18 ] || return 1
   _rn_now="$(date -u +%s)"
   [ "$_rn_last" -le "$_rn_now" ] && [ $((_rn_now - _rn_last)) -lt "$_rn_retry" ]
+}
+
+rogue_native_start_install() { # <plugin-root>
+  # Inside the retry interval the installer would stand down at once: do not start it.
+  rogue_native_attempt_is_recent && return 0
+  ( nohup sh "$1/scripts/native-bridge-install.sh" "$1" </dev/null >/dev/null 2>&1 & ) 2>/dev/null
+}
+
+# ln creates the file with its content in place, and only for the first hook.
+rogue_native_open_wait() {
+  _rn_wait="$HOME/.rogue/.native-bridge-wait"
+  [ -e "$_rn_wait" ] && return 0
+  ( umask 022
+    mkdir -p "$HOME/.rogue" && date -u +%s > "$_rn_wait.$$" && ln "$_rn_wait.$$" "$_rn_wait"
+    rm -f "$_rn_wait.$$" ) 2>/dev/null
+}
+
+rogue_native_wait_for_binary() { # <binary>
+  while [ ! -x "$1" ]; do
+    _rn_opened="$(cat "$HOME/.rogue/.native-bridge-wait" 2>/dev/null)"
+    case "$_rn_opened" in ''|*[!0-9]*) return 0 ;; esac
+    _rn_now="$(date -u +%s)"
+    [ "$_rn_opened" -le "$_rn_now" ] && [ $((_rn_now - _rn_opened)) -lt 10 ] || return 0
+    sleep 0.1 2>/dev/null || sleep 1
+  done
 }
 
 # rogue_native_handoff <plugin-root> <family> <rogue-hook args...>
@@ -104,6 +133,17 @@ rogue_native_handoff() {
     _rn_launcher="${_rn_root%/Resources/claude-bridge}/MacOS/rogue-endpointd"
     [ -f "$_rn_launcher" ] && [ -x "$_rn_launcher" ] || return 0
   fi
+  if [ ! -x "$_rn_bin" ]; then
+    [ "$_rn_managed" = 1 ] && return 0
+    [ -n "$(rogue_native_pinned_version "$_rn_root")" ] && [ -r "$_rn_root/scripts/native-bridge-install.sh" ] || return 0
+    if [ "$_rn_family" = claude ] && [ "${CLAUDE_CODE_REMOTE:-}" = true ]; then
+      rogue_native_open_wait
+      rogue_native_start_install "$_rn_root"
+      rogue_native_wait_for_binary "$_rn_bin"
+    else
+      rogue_native_start_install "$_rn_root"
+    fi
+  fi
   if [ -f "$_rn_bin" ] && [ -x "$_rn_bin" ]; then
     # Installers never make a link here, nobody checks the directory of its target, and the
     # endpoint's anti-tamper does not protect a home that has one.
@@ -128,13 +168,6 @@ rogue_native_handoff() {
     esac
     [ -n "$_rn_out" ] && printf '%s\n' "$_rn_out"
     exit "$_rn_status"
-  fi
-  [ "$_rn_managed" = 1 ] && return 0
-  # Inside the retry interval the installer would stand down at once: do not start it.
-  rogue_native_attempt_is_recent && return 0
-  if [ -n "$(rogue_native_pinned_version "$_rn_root")" ] && [ -r "$_rn_root/scripts/native-bridge-install.sh" ]; then
-    ( nohup sh "$_rn_root/scripts/native-bridge-install.sh" "$_rn_root" \
-        </dev/null >/dev/null 2>&1 & ) 2>/dev/null
   fi
   return 0
 }

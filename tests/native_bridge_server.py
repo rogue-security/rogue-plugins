@@ -4,7 +4,8 @@ native bridge install tests. Appends "<path> key=<x-rogue-api-key>" per request 
 <dir>/requests and serves <dir>/blob as the binary, with <dir>/signature as the route's
 signature when that file exists. While <dir>/not-served exists, the route answers 404 as it does
 for an organization without the rogue-hook binary, and while <dir>/missing exists, the 404 it
-gives for a release it does not have. POSTed hook events get {} and are appended as
+gives for a release it does not have. While <dir>/delay exists, the binary is served only after the
+number of seconds in it. POSTed hook events get {} and are appended as
 "<path> <body>" to <dir>/posts.
 
 Usage: python3 native_bridge_server.py <port> <dir>
@@ -15,11 +16,14 @@ import json
 import socketserver
 import os
 import sys
+import time
 
 srv = sys.argv[2]
 
 
-class Server(http.server.HTTPServer):
+class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+
     # HTTPServer looks up its own host name on bind, which can stall for seconds on macOS runners.
     def server_bind(self):
         socketserver.TCPServer.server_bind(self)
@@ -47,6 +51,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     answer["signature"] = f.read()
             body = json.dumps(answer).encode()
         else:
+            if os.path.exists(f"{srv}/delay"):
+                with open(f"{srv}/delay") as f:
+                    time.sleep(float(f.read()))
             with open(f"{srv}/blob", "rb") as f:
                 body = f.read()
         self.send_response(200)

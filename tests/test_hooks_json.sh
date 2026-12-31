@@ -47,8 +47,10 @@ for event, groups in hooks.items():
 
         if h.get("type") != "command":
             fail(f"{where} non-command hook type: {h.get('type')}")
-        if h.get("timeout") != 20:
-            fail(f"{where} timeout must be 20, got {h.get('timeout')}", cmd)
+        waits_for_binary = re.search(r"scripts/hook\.(sh|ps1)\b.* (SessionStart|UserPromptSubmit)\b", cmd)
+        timeout = 30 if waits_for_binary else 20
+        if h.get("timeout") != timeout:
+            fail(f"{where} timeout must be {timeout}, got {h.get('timeout')}", cmd)
 
         # Must force exit 0 on every path (non-zero exit = visible error).
         if not cmd.rstrip().endswith("; exit 0"):
